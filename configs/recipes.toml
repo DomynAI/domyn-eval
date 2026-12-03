@@ -87,6 +87,7 @@ inspect = { task = "code", max_tasks = 2, num_threads = 512, custom_tasks = [
     { task = "inspect_evals/bigcodebench_singularity", task_args = { version = "v0.1.2" }, display_name = "BigCodeBench (Singularity)" },
     { task = "inspect_evals/mbpp_singularity", display_name = "MBPP (Singularity)" },
     { task = "inspect_evals/livebench_offline", task_args = { livebench_release_date = 2024-11-25, category = "coding" }, display_name = "LiveBench coding" },
+    { task = "inspect_evals/livecodebench", display_name = "LiveCodeBench (Singularity)" }
 ] }
 
 [swe]

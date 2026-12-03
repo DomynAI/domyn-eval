@@ -31,6 +31,7 @@ recipe as a `custom_tasks` entry; see [config.md](config.md#inspect).
 | LiveBench coding (2024-11-25 release, offline) | `livebench_offline` | domyn-inspect | code, domyn_edge |
 | SWE-bench Verified | `swe_bench_singularity` | domyn-inspect | swe, domyn_edge |
 | LongBench v2 | `longbench_v2` | domyn-inspect | long_context |
+| LiveCodeBench | `livecodebench` | domyn-inspect | code, domyn_edge |
 
 Task names are registered under `inspect_evals/`, e.g. `inspect_evals/gpqa_diamond`.
 The tau tasks need a model playing the user: `[user]`, else `[judge]`. Set its

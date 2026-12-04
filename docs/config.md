@@ -97,7 +97,13 @@ The context window and how it is budgeted. Only `max_tokens` applies to
 ## `[slurm]`
 
 The resources of the jobs `run --sbatch` submits. Each key set here becomes an
-`#SBATCH` directive; unset ones are left to the cluster's defaults.
+`#SBATCH` directive; unset ones are left to the cluster's defaults. The `step_*`
+keys are not directives: they size `run --on-replica`'s `srun` step in the replica
+job, and leave the rest of the job's CPUs and memory to the model servers. A suite
+that exceeds `step_memory` is killed alone. For SWE-bench, raise both: inspect runs
+as many sandbox commands at once as the step has CPUs, a sample whose grading waits
+longer than its 1800 s limit is scored 0, and each sample's sandbox overlay in
+`/dev/shm` counts against the step's memory.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -112,6 +118,8 @@ The resources of the jobs `run --sbatch` submits. Each key set here becomes an
 | `memory` | | `--mem`, e.g. `16G` |
 | `gres` | | `--gres`, e.g. `gpu:1` |
 | `exclude` | | `--exclude` |
+| `step_cpus` | `4` | The CPUs of `run --on-replica`'s step. |
+| `step_memory` | `16G` | The memory of `run --on-replica`'s step. |
 
 ## `[inspect]`
 

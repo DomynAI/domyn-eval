@@ -201,7 +201,7 @@ def test_setup_installs_then_prefetches_the_task_config_build_command_passes(
     driver = InspectRunDriver(config)
     driver.setup()
     install, prefetch = calls  # no prefetch of every dataset besides the run's tasks
-    assert install == ["uv", "sync"]
+    assert install == ["uv", "sync", "--inexact"]
     args = driver.build_command()
     assert prefetch[prefetch.index("--tasks") + 1] == args[args.index("--task") + 1]
 
@@ -211,7 +211,7 @@ def test_setup_aborts_when_the_install_fails(config: Config, monkeypatch: pytest
     config.suite.inspect.custom_tasks = [{"task": "inspect_evals/gsm8k"}]
     with pytest.raises(RuntimeError, match="uv sync failed"):
         InspectRunDriver(config).setup()
-    assert calls == [["uv", "sync"]]  # no prefetch after a failed install
+    assert calls == [["uv", "sync", "--inexact"]]  # no prefetch after a failed install
 
 
 def test_setup_aborts_when_task_prefetch_fails(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -246,7 +246,7 @@ def test_setup_installs_the_task_packages_editable_without_dependencies(
     driver = InspectRunDriver(config)
     driver.setup()
     sync, install, prefetch = calls
-    assert sync == ["uv", "sync"]
+    assert sync == ["uv", "sync", "--inexact"]
     assert install[:3] == ["uv", "pip", "install"]
     assert install[install.index("--python") + 1] == str(driver.python)
     assert "--no-deps" in install
@@ -293,7 +293,7 @@ def test_later_entries_only_add_to_the_environment(
     driver = InspectRunDriver(config)
     driver.setup()
 
-    assert ["uv", "sync"] not in calls
+    assert ["uv", "sync", "--inexact"] not in calls
     install, prefetch = calls
     # only the package not installed yet
     assert install == [

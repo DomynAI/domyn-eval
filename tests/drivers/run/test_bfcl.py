@@ -182,7 +182,7 @@ def test_setup_aborts_when_the_install_fails(config: Config, monkeypatch: pytest
     calls = _stub_commands(monkeypatch, 1)
     with pytest.raises(RuntimeError, match="uv sync failed"):
         BFCLRunDriver(config).setup()
-    assert calls == [["uv", "sync"]]
+    assert calls == [["uv", "sync", "--inexact"]]
 
 
 def test_build_command_runs_no_setup(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -105,8 +105,10 @@ class InspectRunDriver(BaseRunDriver):
         if missing := [str(f) for f in folders if not f.is_dir()]:
             msg = f"task_packages: no such folder {missing}"
             raise ValueError(msg)
-        # uv sync uninstalls the external packages, which its lock file does not list: none must be installed yet
-        if not self._installed and self._run_command(["uv", "sync"], log="setup", cwd=self.command_cwd) != 0:
+        # --inexact: a plain sync would uninstall the task_packages, which the lock does not list, under any other run
+        # sharing this environment; _installed only spares this process's later entries a redundant sync
+        sync = ["uv", "sync", "--inexact"]
+        if not self._installed and self._run_command(sync, log="setup", cwd=self.command_cwd) != 0:
             msg = f"uv sync failed in {self.command_cwd}"
             raise RuntimeError(msg)
         packages = [p for p in dict.fromkeys(map(str, folders)) if p not in self._installed]

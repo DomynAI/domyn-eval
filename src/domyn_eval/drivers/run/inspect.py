@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import dataclasses
+import fcntl
 import json
 import logging
 from pathlib import Path
@@ -69,10 +70,13 @@ def _current_editables(python: Path) -> set[str]:
     """
     current = set()
     for record in python.parent.parent.glob("lib/python*/site-packages/*.dist-info/direct_url.json"):
-        url = json.loads(record.read_text())
+        try:
+            url = json.loads(record.read_text())
+            installed_at = record.stat().st_mtime
+        except (OSError, ValueError):  # removed or rewritten meanwhile by a uv command outside domyn-eval
+            continue
         folder = Path(url2pathname(urlparse(url["url"]).path))
         build_files = [folder / name for name in ("pyproject.toml", "setup.cfg", "setup.py")]
-        installed_at = record.stat().st_mtime
         if url.get("dir_info", {}).get("editable") and all(
             f.stat().st_mtime <= installed_at for f in build_files if f.exists()
         ):
@@ -133,18 +137,34 @@ class InspectRunDriver(BaseRunDriver):
         if not self._installed and self._run_command(sync, log="setup", cwd=self.command_cwd) != 0:
             msg = f"uv sync failed in {self.command_cwd}"
             raise RuntimeError(msg)
-        # Reinstall a package only if its build files changed: uv uninstalls it first, under any run using it
-        installed = self._installed | _current_editables(self.python)
-        packages = [p for p in dict.fromkeys(map(str, folders)) if p not in installed]
-        if packages:
-            # editable and without dependencies
+        if folders:
+            self._install_task_packages(folders)
+        self._prefetch_tasks(self._write_inline_task_config())
+
+    def _install_task_packages(self, folders: list[Path]) -> None:
+        """Install the task packages the environment lacks, or whose build files changed, editable without dependencies.
+
+        A package is never reinstalled otherwise: uv uninstalls it first, under any run using it. One process at a
+        time checks and installs, under a file lock in the environment, so two runs never both pick the same package.
+
+        Raises:
+            RuntimeError: If the install fails.
+        """
+        venv = self.python.parent.parent
+        venv.mkdir(parents=True, exist_ok=True)
+        # not uv's own .venv/.lock, which the uv commands below take: holding it here would deadlock them
+        with (venv / ".domyn-eval-install.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            installed = self._installed | _current_editables(self.python)
+            packages = [p for p in dict.fromkeys(map(str, folders)) if p not in installed]
+            if not packages:
+                return
             editable = [arg for p in packages for arg in ("--editable", p)]
             install = ["uv", "pip", "install", "--python", str(self.python), "--no-deps", *editable]
             if self._run_command(install, log="setup", cwd=self.command_cwd) != 0:
                 msg = f"installing task_packages {packages} failed"
                 raise RuntimeError(msg)
             self._installed.update(packages)
-        self._prefetch_tasks(self._write_inline_task_config())
 
     def build_command(self) -> list[str]:
         """``python -m domyn_inspect`` on the entry's own config and task config, both written first.

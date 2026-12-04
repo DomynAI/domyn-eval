@@ -1,9 +1,11 @@
 """Tests for the inspect run driver."""
 
 import copy
+import fcntl
 import json
 import os
 import subprocess
+import threading
 import tomllib
 from pathlib import Path
 
@@ -11,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from domyn_eval.config import Config
-from domyn_eval.drivers.run.inspect import InspectRunDriver
+from domyn_eval.drivers.run.inspect import InspectRunDriver, _current_editables
 
 
 @pytest.fixture(autouse=True)
@@ -340,6 +342,35 @@ def test_a_package_another_run_installed_from_its_folder_is_reinstalled_only_if_
     assert sync == ["uv", "sync", "--inexact"]
     expected = [str(task_package), str(other_package)] if changed else [str(other_package)]
     assert [install[i + 1] for i, arg in enumerate(install) if arg == "--editable"] == expected
+
+
+def test_only_one_process_at_a_time_checks_and_installs(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path
+) -> None:
+    # Two runs that both found the package missing would otherwise both install it, the second under the first.
+    calls = _stub_commands(monkeypatch)
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    config.suite.inspect.task_packages = [task_package.name]
+    driver = InspectRunDriver(config)
+    driver.python = task_package.parent / "venv" / "bin" / "python"
+    driver.python.parent.mkdir(parents=True)
+    with (task_package.parent / "venv" / ".domyn-eval-install.lock").open("w") as other_run:
+        fcntl.flock(other_run, fcntl.LOCK_EX)
+        setup = threading.Thread(target=driver.setup)
+        setup.start()
+        setup.join(0.5)
+        assert [c[:3] for c in calls] == [["uv", "sync", "--inexact"]]  # waiting for the lock: no install yet
+    setup.join(5)
+
+    assert [c[:3] for c in calls][1] == ["uv", "pip", "install"]
+
+
+def test_a_record_removed_while_scanning_is_skipped(tmp_path: Path) -> None:
+    site_packages = tmp_path / "venv" / "lib" / "python3.12" / "site-packages"
+    (site_packages / "gone-0.dist-info").mkdir(parents=True)
+    (site_packages / "gone-0.dist-info" / "direct_url.json").symlink_to(tmp_path / "removed")  # as uv removed it
+
+    assert _current_editables(tmp_path / "venv" / "bin" / "python") == set()
 
 
 _TASK_PACKAGE_FILES = {

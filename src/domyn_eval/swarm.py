@@ -4,6 +4,8 @@
 """Model endpoints served by domyn-swarm."""
 
 import logging
+import re
+import subprocess
 import threading
 import time
 from enum import Enum
@@ -173,6 +175,11 @@ def deploy_swarm(  # noqa: C901 — long but clear
     return swarm
 
 
+def _base(url: str | None) -> str:
+    """The url without the ``/v1`` that ``ModelConfig.url`` always ends in."""
+    return (url or "").rstrip("/").removesuffix("/v1")
+
+
 def _load_swarm_config(path: str | None) -> domyn_swarm.DomynLLMSwarmConfig | None:
     if not path:
         return None
@@ -260,6 +267,40 @@ class SwarmHandler:
             return False
         swarm.cleanup()
         return True
+
+    def replica_job(self, model_type: ModelType) -> str:
+        """The Slurm job id of the first replica of the swarm serving ``model_type``, to run job steps in.
+
+        Raises:
+            ValueError: If no swarm serves it, e.g. its url is a live endpoint of its own, or its url is not the
+                endpoint of the swarm ``swarm_name`` names.
+            RuntimeError: If the swarm has no replica job, or its first task is not in Slurm.
+        """
+        _, section = self._get_configs(model_type)
+        swarm = self.fresh_swarms.get(model_type)
+        if swarm is None and section.swarm_name:
+            swarm = domyn_swarm.DomynLLMSwarm.from_state(section.swarm_name)
+        if swarm is None:
+            msg = f"[{model_type.value}] is not served by a swarm, so it has no replica job"
+            raise ValueError(msg)
+        # a url edited by hand, with swarm_name left behind, would run the step in another swarm's job. A swarm whose
+        # deploying process died before it came up has no recorded endpoint: its live one is checked, as on reuse.
+        endpoint = swarm.endpoint or swarm.serving_status().url
+        if _base(endpoint) != _base(section.url):
+            msg = f"[{model_type.value}] url {section.url} is not swarm {swarm.name}'s endpoint {endpoint}"
+            raise ValueError(msg)
+        array = ((swarm.serving_handle.meta if swarm.serving_handle else None) or {}).get("jobid")
+        if array is None:
+            msg = f"swarm {swarm.name} has no replica job recorded"
+            raise RuntimeError(msg)
+        # domyn-swarm always submits the replicas as an array; a step needs the raw id of one of its tasks
+        task = f"{array}_0"
+        result = subprocess.run(["scontrol", "show", "job", task], capture_output=True, text=True, check=False)
+        match = re.search(r"\bJobId=(\d+)", result.stdout)
+        if not match:
+            msg = f"replica task {task} of swarm {swarm.name} is not in Slurm: {result.stderr.strip()}"
+            raise RuntimeError(msg)
+        return match.group(1)
 
     def deployed_swarms(self) -> dict[ModelType, str]:
         """Names of the swarms this handler deployed, which are the ones to tear down, by model type."""

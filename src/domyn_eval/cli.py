@@ -84,6 +84,11 @@ def cli() -> None:
 @click.option("--sbatch", is_flag=True, help="Submit each suite as a SLURM job, one after another.")
 @click.option("--no-deps", is_flag=True, help="With --sbatch, let the jobs run at the same time.")
 @click.option("--after", metavar="JOB", help="With --sbatch, start once this SLURM job has ended.")
+@click.option(
+    "--on-replica",
+    is_flag=True,
+    help="With --swarm, run the suites as steps in the model swarm's replica job (srun --overlap), not here.",
+)
 def run(
     config_path: Path,
     suites: tuple[str, ...],
@@ -98,6 +103,7 @@ def run(
     sbatch: bool,
     no_deps: bool,
     after: str | None,
+    on_replica: bool,
 ) -> None:
     """Evaluate the model on the selected suites, locally or as SLURM jobs.
 
@@ -108,8 +114,11 @@ def run(
     if (no_deps or after) and not sbatch:
         msg = "--no-deps and --after go with --sbatch"
         raise click.UsageError(msg)
-    if keep_swarm and not swarm:
-        msg = "--keep-swarm goes with --swarm"
+    if (keep_swarm or on_replica) and not swarm:
+        msg = f"{'--keep-swarm' if keep_swarm else '--on-replica'} goes with --swarm"
+        raise click.UsageError(msg)
+    if on_replica and sbatch:
+        msg = "--on-replica runs the suites in the swarm's job, --sbatch in jobs of their own: pick one"
         raise click.UsageError(msg)
     config = _load(config_path)
     entries = _selected_entries(config, suites, recipe)
@@ -130,6 +139,7 @@ def run(
         sbatch=sbatch,
         chain=not no_deps,
         after=after,
+        on_replica=on_replica,
     )
     try:
         code = run_entries(config, entries, options)

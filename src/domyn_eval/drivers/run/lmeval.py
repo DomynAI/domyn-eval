@@ -160,6 +160,16 @@ class LMEvalRunDriver(BaseRunDriver):
     def setup(self) -> None:
         """Nothing to prepare: lm_eval runs from domyn-eval's own environment."""
 
+    def prefetch(self) -> None:
+        """Load the task once here, which caches its datasets for the offline ``--on-replica`` step.
+
+        Raises:
+            RuntimeError: If the task does not load.
+        """
+        if self._run_command([*self.build_command(), "--prefetch"], log="prefetch") != 0:
+            msg = f"lm_eval: could not load {self.config.suite.lm_eval.task} to cache its datasets"
+            raise RuntimeError(msg)
+
     def build_command(self) -> list[str]:
         """This module on the run's lm_eval arguments, which it writes to a JSON file first."""
         args_path = Path(self.output_dir, "lmeval_run_args.json").absolute()
@@ -329,10 +339,16 @@ def main() -> None:
     """Command line of the lm_eval process: run lm_eval with the arguments in a JSON file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("args_file", type=Path, help="JSON file with the arguments of run_lmeval")
+    parser.add_argument("--prefetch", action="store_true", help="Only load the task, which caches its datasets.")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO)
-    LMEvalRunDriver.run_lmeval(_LMEvalArgs.model_validate_json(args.args_file.read_text()))
+    run_args = _LMEvalArgs.model_validate_json(args.args_file.read_text())
+    if args.prefetch:
+        metadata = run_args.metadata.model_dump() if run_args.metadata else None
+        TaskManager(include_path=run_args.include_path, metadata=metadata).load(run_args.task)
+        return
+    LMEvalRunDriver.run_lmeval(run_args)
 
 
 if __name__ == "__main__":

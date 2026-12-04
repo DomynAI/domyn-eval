@@ -10,6 +10,7 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from collections import deque
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -95,6 +96,9 @@ class BaseRunDriver(ABC):
     def setup(self) -> None:
         """Prepare everything the suite needs before it can run, e.g. install its environment."""
 
+    def prefetch(self) -> None:  # noqa: B027 - optional: most suites have nothing to prefetch
+        """Before ``run --on-replica``'s offline step: cache what ``setup`` does not, e.g. datasets; nothing here."""
+
     def write_config(self, path: Path | None = None) -> Path:
         """Save the run's resolved config, with this suite's section and the context window.
 
@@ -114,17 +118,19 @@ class BaseRunDriver(ABC):
         config.save(path)
         return path
 
-    def run(self, log: str = "run") -> int:
+    def run(self, log: str = "run", prefix: Sequence[str] = ()) -> int:
         """Run the suite's command, its output going to ``<log_dir>/<log>.log``.
 
         Args:
             log: Names the log file; ``run-2`` for a suite's second entry in the run.
+            prefix: A launcher the command runs under, e.g. ``srun ...``; it must pass on the cwd and environment.
+                Only ``run --on-replica`` passes one, so an override of ``run(self, log)`` fails there, not quietly.
 
         Returns:
             The command's exit code.
         """
         self.write_config()
-        return self._run_command(self.build_command(), log=log, cwd=self.command_cwd, env=self.command_env)
+        return self._run_command([*prefix, *self.build_command()], log=log, cwd=self.command_cwd, env=self.command_env)
 
     def _run_command(
         self, args: list[str], *, log: str, cwd: Path | None = None, env: dict[str, str] | None = None

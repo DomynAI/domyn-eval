@@ -1,3 +1,4 @@
+import os
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -57,6 +58,9 @@ def drivers(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> dict[str, dict]:
                 if error := behaviour.get(suite, {}).get("setup_error"):
                     raise RuntimeError(error)
 
+            def prefetch(self) -> None:
+                calls.append(("prefetch", suite))
+
             def build_command(self) -> list[str]:
                 section = getattr(self.config.suite, suite)
                 calls.append(("command", suite, getattr(section, "test_category", None)))
@@ -91,6 +95,13 @@ class FakeHandler:
 
     def deployed_swarms(self) -> dict[SwarmHandler.ModelType, str]:
         return {t: swarm.name for t, swarm in self.fresh.items()}
+
+    def replica_job(self, model_type: SwarmHandler.ModelType) -> str:
+        self.calls.append(("replica job", model_type.value))
+        if model_type not in self.fresh:
+            msg = f"[{model_type.value}] is not served by a swarm"
+            raise ValueError(msg)
+        return "777"
 
 
 @pytest.fixture
@@ -403,7 +414,94 @@ def test_a_dry_run_checks_and_finds_the_swarm_it_would_deploy(config: Config, ca
     assert ("down", "model") not in calls
 
 
-@pytest.mark.parametrize(("flag", "error"), [("--no-deps", "go with --sbatch"), ("--keep-swarm", "goes with --swarm")])
+@pytest.fixture
+def srun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A fake ``srun`` on PATH that records its arguments, then runs the command after its options as a step would."""
+    calls = tmp_path / "srun-calls"
+    fake = tmp_path / "srun-bin" / "srun"
+    fake.parent.mkdir()
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {calls}\nwhile [ "${{1#--}}" != "$1" ]; do shift; done\nexec "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    return calls
+
+
+@pytest.mark.usefixtures("runs", "swarm")
+def test_on_replica_runs_each_entry_as_a_step_in_the_swarms_replica_job(
+    config: Config, calls: Calls, drivers: dict[str, dict], srun: Path
+) -> None:
+    config.model.url = None
+    config.slurm.step_cpus = 8
+    config.slurm.cpus_per_task = 64  # sizes --sbatch jobs, not the step
+    drivers["lm_eval"] = {"exit": 3}
+
+    code = run(config, [Entry("bfcl"), Entry("lm_eval")], RunOptions(swarm=True, check=False, on_replica=True))
+
+    assert code == 1  # the step's exit code comes back through srun
+    offline = "--export=ALL,HF_HUB_OFFLINE=1,HF_DATASETS_OFFLINE=1"
+    step = f"--jobid=777 --overlap --quit-on-interrupt {offline} --ntasks=1 --cpus-per-task=8 --mem=16G sh -c exit"
+    assert srun.read_text().splitlines() == [f"{step} 0", f"{step} 3"]
+    # set up and prefetched here, where the network is
+    assert [c[0] for c in calls if c[0] in ("setup", "prefetch", "command")] == ["setup", "prefetch", "command"] * 2
+    assert calls[-3:] == [("down", "model"), ("down", "judge"), ("down", "user")]
+
+
+@pytest.mark.usefixtures("runs")
+def test_only_on_replica_prefetches(config: Config, calls: Calls) -> None:
+    assert run(config, [Entry("lm_eval")], RunOptions(check=False)) == 0
+
+    assert ("prefetch", "lm_eval") not in calls
+
+
+@pytest.mark.usefixtures("runs", "swarm")
+def test_on_replica_fails_before_deploying_other_swarms_when_no_swarm_serves_the_model(
+    config: Config, calls: Calls, drivers: dict[str, dict]
+) -> None:
+    config.model.url = "http://elsewhere:8000"  # a live endpoint of its own
+    drivers["inspect"] = {"roles": ["user"]}
+
+    with pytest.raises(ValueError, match="not served by a swarm"):
+        run(config, [Entry("inspect")], RunOptions(swarm=True, check=False, on_replica=True))
+
+    assert [c[1] for c in calls if c[0] == "ensure"] == ["model"]
+
+
+@pytest.mark.usefixtures("runs")
+def test_a_driver_overriding_run_without_a_prefix_still_runs_locally(
+    config: Config, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Legacy(run_module.run_driver("bfcl")):  # the fake driver
+        def run(self, log: str = "run") -> int:
+            calls.append(("legacy run", log))
+            return 0
+
+    monkeypatch.setattr(run_module, "run_driver", lambda _: Legacy)
+
+    assert run(config, [Entry("bfcl")], RunOptions(check=False)) == 0
+    assert ("legacy run", "run") in calls
+
+
+@pytest.mark.usefixtures("runs", "swarm")
+def test_a_dry_run_on_replica_prints_the_step_without_looking_up_the_job(
+    config: Config, calls: Calls, caplog: pytest.LogCaptureFixture
+) -> None:
+    config.model.url = None
+    caplog.set_level("INFO", logger="domyn_eval")
+
+    assert run(config, [Entry("bfcl")], RunOptions(swarm=True, check=False, dry=True, on_replica=True)) == 0
+
+    assert ("replica job", "model") not in calls
+    offline = "--export=ALL,HF_HUB_OFFLINE=1,HF_DATASETS_OFFLINE=1"
+    step = (
+        f"srun '--jobid=<replica job>' --overlap --quit-on-interrupt {offline} --ntasks=1 --cpus-per-task=4 --mem=16G"
+    )
+    assert step in caplog.text  # the step_* defaults
+
+
+@pytest.mark.parametrize(
+    ("flag", "error"),
+    [("--no-deps", "go with --sbatch"), ("--keep-swarm", "goes with --swarm"), ("--on-replica", "goes with --swarm")],
+)
 def test_cli_options_need_the_option_they_modify(tmp_path: Path, flag: str, error: str) -> None:
     path = tmp_path / "c.toml"
     path.write_text('[model]\nid = "m"\n')
@@ -423,3 +521,13 @@ def test_cli_needs_known_suites(tmp_path: Path, args: list[str], error: str) -> 
 
     assert result.exit_code == 2
     assert error in result.output
+
+
+def test_cli_on_replica_and_sbatch_exclude_each_other(tmp_path: Path) -> None:
+    path = tmp_path / "c.toml"
+    path.write_text('[model]\nid = "m"\n')
+
+    result = CliRunner().invoke(cli, ["run", str(path), "--suite", "bfcl", "--swarm", "--on-replica", "--sbatch"])
+
+    assert result.exit_code == 2
+    assert "pick one" in result.output

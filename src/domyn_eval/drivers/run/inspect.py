@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import dataclasses
+import json
 import logging
 from pathlib import Path
 from typing import ClassVar, Literal
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import tomli_w
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,6 +59,25 @@ class _TasksConfig(BaseModel):
     general: _TasksGeneral
     inspect: _TasksInspect
     tasks: list[InspectTask]
+
+
+def _current_editables(python: Path) -> set[str]:
+    """The folders installed editable in ``python``'s environment whose build files have not changed since.
+
+    Read from each package's PEP 610 ``direct_url.json``, which its install wrote: a build file newer than it, e.g. a
+    pyproject.toml with a new entry point, needs the package reinstalled.
+    """
+    current = set()
+    for record in python.parent.parent.glob("lib/python*/site-packages/*.dist-info/direct_url.json"):
+        url = json.loads(record.read_text())
+        folder = Path(url2pathname(urlparse(url["url"]).path))
+        build_files = [folder / name for name in ("pyproject.toml", "setup.cfg", "setup.py")]
+        installed_at = record.stat().st_mtime
+        if url.get("dir_info", {}).get("editable") and all(
+            f.stat().st_mtime <= installed_at for f in build_files if f.exists()
+        ):
+            current.add(str(folder))
+    return current
 
 
 class InspectRunDriver(BaseRunDriver):
@@ -111,7 +133,9 @@ class InspectRunDriver(BaseRunDriver):
         if not self._installed and self._run_command(sync, log="setup", cwd=self.command_cwd) != 0:
             msg = f"uv sync failed in {self.command_cwd}"
             raise RuntimeError(msg)
-        packages = [p for p in dict.fromkeys(map(str, folders)) if p not in self._installed]
+        # Reinstall a package only if its build files changed: uv uninstalls it first, under any run using it
+        installed = self._installed | _current_editables(self.python)
+        packages = [p for p in dict.fromkeys(map(str, folders)) if p not in installed]
         if packages:
             # editable and without dependencies
             editable = [arg for p in packages for arg in ("--editable", p)]

@@ -1,6 +1,8 @@
 """Tests for the inspect run driver."""
 
 import copy
+import json
+import os
 import subprocess
 import tomllib
 from pathlib import Path
@@ -308,6 +310,36 @@ def test_later_entries_only_add_to_the_environment(
     ]
     assert "domyn_inspect.prefetch.prefetch_datasets" in prefetch
     assert InspectRunDriver._installed == {str(task_package), str(other_package)}
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "pyproject changed since"])
+def test_a_package_another_run_installed_from_its_folder_is_reinstalled_only_if_changed(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path, changed: bool
+) -> None:
+    # Another domyn-eval process installed it: uv would uninstall it before installing it again, under that run.
+    calls = _stub_commands(monkeypatch)
+    other_package = task_package.parent / "other-tasks"
+    other_package.mkdir()
+    pyproject = task_package / "pyproject.toml"
+    pyproject.write_text("")
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    config.suite.inspect.task_packages = [task_package.name, other_package.name]
+    driver = InspectRunDriver(config)
+    driver.python = task_package.parent / "venv" / "bin" / "python"
+    record = driver.python.parent.parent / "lib" / "python3.12" / "site-packages" / "my_tasks-0.dist-info"
+    record.mkdir(parents=True)
+    url = {"url": task_package.as_uri(), "dir_info": {"editable": True}}
+    (record / "direct_url.json").write_text(json.dumps(url))
+    installed_at = (record / "direct_url.json").stat().st_mtime
+    edited_at = installed_at + 60 if changed else installed_at - 60
+    os.utime(pyproject, (edited_at, edited_at))
+
+    driver.setup()
+
+    sync, install, _ = calls
+    assert sync == ["uv", "sync", "--inexact"]
+    expected = [str(task_package), str(other_package)] if changed else [str(other_package)]
+    assert [install[i + 1] for i, arg in enumerate(install) if arg == "--editable"] == expected
 
 
 _TASK_PACKAGE_FILES = {

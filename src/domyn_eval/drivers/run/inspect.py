@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import dataclasses
+import fcntl
+import json
 import logging
 from pathlib import Path
 from typing import ClassVar, Literal
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import tomli_w
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,11 +62,35 @@ class _TasksConfig(BaseModel):
     tasks: list[InspectTask]
 
 
+def _current_editables(python: Path) -> set[str]:
+    """The folders installed editable in ``python``'s environment whose build files have not changed since.
+
+    Read from each package's PEP 610 ``direct_url.json``, which its install wrote: a build file newer than it, e.g. a
+    pyproject.toml with a new entry point, needs the package reinstalled.
+    """
+    current = set()
+    for record in python.parent.parent.glob("lib/python*/site-packages/*.dist-info/direct_url.json"):
+        try:
+            url = json.loads(record.read_text())
+            installed_at = record.stat().st_mtime
+        except (OSError, ValueError):  # removed or rewritten meanwhile by a uv command outside domyn-eval
+            continue
+        folder = Path(url2pathname(urlparse(url["url"]).path))
+        build_files = [folder / name for name in ("pyproject.toml", "setup.cfg", "setup.py")]
+        if url.get("dir_info", {}).get("editable") and all(
+            f.stat().st_mtime <= installed_at for f in build_files if f.exists()
+        ):
+            current.add(str(folder))
+    return current
+
+
 class InspectRunDriver(BaseRunDriver):
     """Runs the inline ``custom_tasks`` of ``[inspect]`` with domyn-inspect, one log dir per run id."""
 
     # Folders of the external task packages (``task_packages``) this run already installed; see ``setup``.
     _installed: ClassVar[set[str]] = set()
+    # Whether this process already synced the environment: its later entries skip the redundant sync.
+    _synced: ClassVar[bool] = False
 
     @property
     def suite(self) -> str:
@@ -105,20 +133,41 @@ class InspectRunDriver(BaseRunDriver):
         if missing := [str(f) for f in folders if not f.is_dir()]:
             msg = f"task_packages: no such folder {missing}"
             raise ValueError(msg)
-        # uv sync uninstalls the external packages, which its lock file does not list: none must be installed yet
-        if not self._installed and self._run_command(["uv", "sync"], log="setup", cwd=self.command_cwd) != 0:
-            msg = f"uv sync failed in {self.command_cwd}"
-            raise RuntimeError(msg)
-        packages = [p for p in dict.fromkeys(map(str, folders)) if p not in self._installed]
-        if packages:
-            # editable and without dependencies
+        # --inexact: a plain sync would uninstall the task_packages, which the lock does not list, under any other run
+        # sharing this environment
+        if not self._synced:
+            if self._run_command(["uv", "sync", "--inexact"], log="setup", cwd=self.command_cwd) != 0:
+                msg = f"uv sync failed in {self.command_cwd}"
+                raise RuntimeError(msg)
+            InspectRunDriver._synced = True
+        if folders:
+            self._install_task_packages(folders)
+        self._prefetch_tasks(self._write_inline_task_config())
+
+    def _install_task_packages(self, folders: list[Path]) -> None:
+        """Install the task packages the environment lacks, or whose build files changed, editable without dependencies.
+
+        A package is never reinstalled otherwise: uv uninstalls it first, under any run using it. One process at a
+        time checks and installs, under a file lock in the environment, so two runs never both pick the same package.
+
+        Raises:
+            RuntimeError: If the install fails.
+        """
+        venv = self.python.parent.parent
+        venv.mkdir(parents=True, exist_ok=True)
+        # not uv's own .venv/.lock, which the uv commands below take: holding it here would deadlock them
+        with (venv / ".domyn-eval-install.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            installed = self._installed | _current_editables(self.python)
+            packages = [p for p in dict.fromkeys(map(str, folders)) if p not in installed]
+            if not packages:
+                return
             editable = [arg for p in packages for arg in ("--editable", p)]
             install = ["uv", "pip", "install", "--python", str(self.python), "--no-deps", *editable]
             if self._run_command(install, log="setup", cwd=self.command_cwd) != 0:
                 msg = f"installing task_packages {packages} failed"
                 raise RuntimeError(msg)
             self._installed.update(packages)
-        self._prefetch_tasks(self._write_inline_task_config())
 
     def build_command(self) -> list[str]:
         """``python -m domyn_inspect`` on the entry's own config and task config, both written first.

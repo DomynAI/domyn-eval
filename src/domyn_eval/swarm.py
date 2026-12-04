@@ -283,9 +283,11 @@ class SwarmHandler:
         if swarm is None:
             msg = f"[{model_type.value}] is not served by a swarm, so it has no replica job"
             raise ValueError(msg)
-        # a url edited by hand, with swarm_name left behind, would run the step in another swarm's job
-        if _base(swarm.endpoint) != _base(section.url):
-            msg = f"[{model_type.value}] url {section.url} is not swarm {swarm.name}'s endpoint {swarm.endpoint}"
+        # a url edited by hand, with swarm_name left behind, would run the step in another swarm's job. A swarm whose
+        # deploying process died before it came up has no recorded endpoint: its live one is checked, as on reuse.
+        endpoint = swarm.endpoint or swarm.serving_status().url
+        if _base(endpoint) != _base(section.url):
+            msg = f"[{model_type.value}] url {section.url} is not swarm {swarm.name}'s endpoint {endpoint}"
             raise ValueError(msg)
         array = ((swarm.serving_handle.meta if swarm.serving_handle else None) or {}).get("jobid")
         if array is None:

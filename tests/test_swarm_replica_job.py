@@ -30,9 +30,10 @@ def scontrol(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 URL = "http://node1:9000"
 
 
-def _swarm(name: str = "edge-1", jobid: int | None = 100) -> SimpleNamespace:
+def _swarm(name: str = "edge-1", jobid: int | None = 100, endpoint: str | None = URL) -> SimpleNamespace:
     meta = {"jobid": jobid, "lb_jobid": 200}
-    return SimpleNamespace(name=name, endpoint=URL, serving_handle=SimpleNamespace(meta=meta))
+    live = lambda: SimpleNamespace(url=URL)  # noqa: E731
+    return SimpleNamespace(name=name, endpoint=endpoint, serving_handle=SimpleNamespace(meta=meta), serving_status=live)
 
 
 def test_a_deployed_swarms_first_replica_task_is_resolved_to_its_job(swarm_handler) -> None:
@@ -74,3 +75,14 @@ def test_a_url_that_is_not_the_named_swarms_endpoint_has_no_replica_job(
 
     with pytest.raises(ValueError, match="is not swarm edge-1's endpoint"):
         handler.replica_job(MODEL)
+
+
+def test_a_reused_swarm_without_a_recorded_endpoint_is_checked_against_its_live_one(
+    swarm_handler, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its deploying process died before it came up: reuse fills the url from its live status, as here."""
+    handler = swarm_handler(ModelConfigStub(swarm_name="edge-1", model_url=URL))
+    restored = SimpleNamespace(from_state=lambda name: _swarm(name, endpoint=None))
+    monkeypatch.setattr(swarm_driver.domyn_swarm, "DomynLLMSwarm", restored)
+
+    assert handler.replica_job(MODEL) == "101"

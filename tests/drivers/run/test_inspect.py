@@ -27,6 +27,7 @@ def runs_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def fresh_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each test is a run of its own: nothing synced or installed yet."""
     monkeypatch.setattr(InspectRunDriver, "_installed", set())
+    monkeypatch.setattr(InspectRunDriver, "_synced", False)
 
 
 def _task_config(config: Config) -> dict:
@@ -359,10 +360,26 @@ def test_only_one_process_at_a_time_checks_and_installs(
         setup = threading.Thread(target=driver.setup)
         setup.start()
         setup.join(0.5)
-        assert [c[:3] for c in calls] == [["uv", "sync", "--inexact"]]  # waiting for the lock: no install yet
+        # waiting for the lock, however far it got meanwhile: no install yet
+        assert ["uv", "pip", "install"] not in [c[:3] for c in calls]
     setup.join(5)
 
-    assert [c[:3] for c in calls][1] == ["uv", "pip", "install"]
+    assert not setup.is_alive()
+    assert [c[:3] for c in calls[:2]] == [["uv", "sync", "--inexact"], ["uv", "pip", "install"]]
+
+
+def test_later_entries_skip_the_sync_even_with_nothing_to_install(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path
+) -> None:
+    # The first entry installs nothing: no task_packages, then one another run already installed.
+    calls = _stub_commands(monkeypatch)
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    InspectRunDriver(copy.deepcopy(config)).setup()
+    config.suite.inspect.task_packages = [task_package.name]
+    monkeypatch.setattr("domyn_eval.drivers.run.inspect._current_editables", lambda _: {str(task_package)})
+    InspectRunDriver(config).setup()
+
+    assert [c[:3] for c in calls].count(["uv", "sync", "--inexact"]) == 1
 
 
 def test_a_record_removed_while_scanning_is_skipped(tmp_path: Path) -> None:

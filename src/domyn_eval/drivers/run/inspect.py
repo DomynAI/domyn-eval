@@ -89,6 +89,8 @@ class InspectRunDriver(BaseRunDriver):
 
     # Folders of the external task packages (``task_packages``) this run already installed; see ``setup``.
     _installed: ClassVar[set[str]] = set()
+    # Whether this process already synced the environment: its later entries skip the redundant sync.
+    _synced: ClassVar[bool] = False
 
     @property
     def suite(self) -> str:
@@ -132,11 +134,12 @@ class InspectRunDriver(BaseRunDriver):
             msg = f"task_packages: no such folder {missing}"
             raise ValueError(msg)
         # --inexact: a plain sync would uninstall the task_packages, which the lock does not list, under any other run
-        # sharing this environment; _installed only spares this process's later entries a redundant sync
-        sync = ["uv", "sync", "--inexact"]
-        if not self._installed and self._run_command(sync, log="setup", cwd=self.command_cwd) != 0:
-            msg = f"uv sync failed in {self.command_cwd}"
-            raise RuntimeError(msg)
+        # sharing this environment
+        if not self._synced:
+            if self._run_command(["uv", "sync", "--inexact"], log="setup", cwd=self.command_cwd) != 0:
+                msg = f"uv sync failed in {self.command_cwd}"
+                raise RuntimeError(msg)
+            InspectRunDriver._synced = True
         if folders:
             self._install_task_packages(folders)
         self._prefetch_tasks(self._write_inline_task_config())

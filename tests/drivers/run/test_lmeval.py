@@ -334,3 +334,34 @@ def test_concurrent_swarm_requests_send_their_own_session_in_header_and_body(cha
         assert headers["X-Custom"] == "keep"
         assert payload["temperature"] == 0.3
     assert client._header == {"Authorization": "Bearer secret", "X-Custom": "keep"}
+
+
+def test_prefetch_loads_the_task_without_running_it(
+    config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RUNS_DIR", str(tmp_path))
+    config.model.url = "http://localhost:8000/v1"
+    config.suite.lm_eval.task = "task"
+    loaded = []
+    monkeypatch.setattr(lmeval, "TaskManager", lambda **_: SimpleNamespace(load=loaded.append))
+    monkeypatch.setattr(lmeval, "simple_evaluate", lambda **_: pytest.fail("prefetch ran the eval"))
+    monkeypatch.setattr(sys, "argv", ["lmeval", *LMEvalRunDriver(config).build_command()[-1:], "--prefetch"])
+
+    lmeval.main()
+
+    assert loaded == ["task"]
+
+
+def test_prefetch_aborts_when_the_task_does_not_load(
+    config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RUNS_DIR", str(tmp_path))
+    config.model.url = "http://localhost:8000/v1"
+    config.suite.lm_eval.task = "task"
+    commands = []
+    monkeypatch.setattr(LMEvalRunDriver, "_run_command", lambda _, args, **__: commands.append(args) or 1)
+
+    with pytest.raises(RuntimeError, match="could not load task"):
+        LMEvalRunDriver(config).prefetch()
+
+    assert commands[0][-1] == "--prefetch"

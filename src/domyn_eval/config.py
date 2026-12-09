@@ -315,6 +315,8 @@ class SlurmConfig:
         memory: The memory per node, e.g. ``16G``.
         gres: The generic resources, e.g. ``gpu:1``.
         exclude: The nodes to avoid.
+        step_cpus: The CPUs of ``run --on-replica``'s step in the replica job, not a directive.
+        step_memory: The memory of that step, e.g. ``16G``, not a directive: a suite exceeding it is killed alone.
     """
 
     template: str | None = None
@@ -328,6 +330,8 @@ class SlurmConfig:
     memory: str | None = _sbatch("mem")
     gres: str | None = _sbatch("gres")
     exclude: str | None = _sbatch("exclude")
+    step_cpus: int = 4
+    step_memory: str = "16G"
 
     def directives(self) -> dict[str, str]:
         """Return the ``#SBATCH`` options set here; unset ones are left to the cluster's defaults."""

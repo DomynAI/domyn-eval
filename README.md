@@ -76,6 +76,13 @@ Requests go to `model.url`, authenticated with `API_KEY` when it is set.
   (`DOMYN_SWARM_DEFAULTS`, else `~/.domyn_swarm/defaults.yaml`).
 - **`--sbatch`**: submit each suite as a SLURM job, with the `[slurm]` resources;
   jobs run one after another unless `--no-deps` is passed.
+- **`--on-replica`**: with `--swarm`, run the suites as `srun --overlap` steps in
+  the model swarm's first replica job, on the CPUs its server leaves free, instead
+  of on this machine; no client job waits in the queue. Setup, with the prefetch of
+  the datasets and of a hub-id tokenizer, still runs here; the steps run offline, so
+  suites that need the internet (bfcl's web_search categories) fail there: pick a test
+  category without them, such as `all_scoring_no_websearch`. `[slurm]`'s `step_*` keys size the step
+  ([config](docs/config.md#slurm)).
 - **`--dry`**: print the commands, or write the job scripts, without running them.
 - **`--suite`, `--max-samples`**: run single suites, or a few samples per task.
 

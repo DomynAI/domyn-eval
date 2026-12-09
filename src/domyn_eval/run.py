@@ -53,6 +53,7 @@ class RunOptions:
         sbatch: Submit each entry as a SLURM job.
         chain: With ``sbatch``, start each job once the previous one has ended.
         after: With ``sbatch``, a job id the first job waits for.
+        on_replica: With ``swarm``, run the entries as steps in the model swarm's first replica job, not here.
     """
 
     swarm: bool = False
@@ -62,6 +63,7 @@ class RunOptions:
     sbatch: bool = False
     chain: bool = True
     after: str | None = None
+    on_replica: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,8 @@ def run(config: Config, entries: list[Entry], options: RunOptions, console: Cons
     try:
         if handler:
             handler.ensure_endpoint(handler.ModelType.MODEL, options.dry)
+        # Before the judge and user swarms are deployed: a model no swarm serves fails here
+        prefix = _replica_step(config, handler, dry=options.dry) if handler and options.on_replica else []
         # Before the drivers: an entry overriding the model's generation gets its own copy of [model]
         if not options.dry and config.model.url:
             _read_context_window(config)
@@ -126,7 +130,7 @@ def run(config: Config, entries: list[Entry], options: RunOptions, console: Cons
             outcomes, submitted = _submit(config, entries, drivers, handler, options)
         else:
             outcomes = [
-                _run_local(e, d, log, config, dry=options.dry)
+                _run_local(e, d, log, config, dry=options.dry, prefix=prefix)
                 for e, d, log in zip(entries, drivers, _log_names(entries), strict=True)
             ]
     finally:
@@ -210,9 +214,36 @@ def _read_context_window(config: Config) -> None:
     config.model.endpoint_max_model_len = served_max_model_len(card) if card else None
 
 
-def _run_local(entry: Entry, driver: BaseRunDriver, log: str, config: Config, *, dry: bool) -> Outcome:
+def _replica_step(config: Config, handler: "SwarmHandler", *, dry: bool) -> list[str]:
+    """The ``srun`` running a command as a step in the model swarm's first replica job, next to its server.
+
+    The job's spare CPUs run the suites, which saves a client job. ``[slurm] step_cpus`` and ``step_memory`` size the
+    step: without them it would share all the job's CPUs and memory with the servers, and a suite running out of
+    memory would take them down with it. One Ctrl-C ends the step: srun's default needs two. The step is offline and
+    setup prefetched the datasets, so the Hugging Face libraries are told so: otherwise they retry the hub for ~20 s
+    per dataset file before reading the cache.
+    """
+    # TODO: clean up /dev/shm after the step. A step that dies (OOM, crash, scancel) never runs inspect's cleanup, and
+    # its Singularity overlays (up to 4 GB per SWE-bench sample) stay in /dev/shm, charged to the swarm's job, until
+    # it ends. Fix: INSPECT_SINGULARITY_OVERLAY_DIR=/dev/shm/<run id> in the step, removed by a short step after it.
+    job = "<replica job>" if dry else handler.replica_job(handler.ModelType.MODEL)
+    return [
+        "srun",
+        f"--jobid={job}",
+        "--overlap",
+        "--quit-on-interrupt",
+        "--export=ALL,HF_HUB_OFFLINE=1,HF_DATASETS_OFFLINE=1",
+        "--ntasks=1",
+        f"--cpus-per-task={config.slurm.step_cpus}",
+        f"--mem={config.slurm.step_memory}",
+    ]
+
+
+def _run_local(
+    entry: Entry, driver: BaseRunDriver, log: str, config: Config, *, dry: bool, prefix: list[str]
+) -> Outcome:
     if dry:
-        command = shlex.join(driver.build_command())
+        command = shlex.join([*prefix, *driver.build_command()])
         env = " ".join(f"{key}={shlex.quote(value)}" for key, value in driver.command_env.items())
         cwd = f"cd {shlex.quote(str(driver.command_cwd))} && " if driver.command_cwd else ""
         logger.info("%s: %s%s%s", entry.label, cwd, f"{env} " if env else "", command)
@@ -221,7 +252,10 @@ def _run_local(entry: Entry, driver: BaseRunDriver, log: str, config: Config, *,
     try:
         if config.general.auto_setup:
             driver.setup()
-        code = driver.run(log)
+            if prefix:
+                driver.prefetch_tokenizer()
+                driver.prefetch()
+        code = driver.run(log, prefix) if prefix else driver.run(log)
     except Exception:
         logger.exception("%s: failed", entry.label)
         code = 1

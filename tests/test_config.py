@@ -41,7 +41,8 @@ def test_builtin_suites_are_registered():
 
 def test_slurm_defaults_leave_every_directive_out():
     slurm = config_module.SlurmConfig()
-    assert all(value is None for value in dataclasses.asdict(slurm).values())
+    directives = [f.name for f in dataclasses.fields(slurm) if "sbatch" in f.metadata]
+    assert all(getattr(slurm, name) is None for name in [*directives, "template"])
 
 
 def _load(tmp_path, body):

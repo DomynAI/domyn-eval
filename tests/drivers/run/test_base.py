@@ -116,3 +116,44 @@ def test_a_failed_command_logs_its_last_lines(config: Config, caplog: pytest.Log
     message = record.getMessage()
     assert message.startswith("demo: run failed (exit 3); see ")
     assert message.splitlines()[1:] == [f"  │ {n}" for n in range(11, 21)]
+
+
+@pytest.fixture
+def fake_python(tmp_path: Path) -> Path:
+    """A suite interpreter that records its arguments and exits with the code in ``<it>.code``, 0 by default."""
+    python = tmp_path / "bin" / "python"
+    python.parent.mkdir()
+    python.write_text(f'#!/bin/sh\necho "$@" >> {python}.args\nexit $(cat {python}.code 2>/dev/null || echo 0)\n')
+    python.chmod(0o755)
+    return python
+
+
+def test_a_hub_tokenizer_is_downloaded_by_the_suites_python(config: Config, fake_python: Path) -> None:
+    config.model.path = "org/model"
+    driver = DemoDriver(config)
+    driver.python = fake_python
+
+    driver.prefetch_tokenizer()
+
+    assert fake_python.with_suffix(".args").read_text().split()[-1] == "org/model"
+
+
+def test_a_local_tokenizer_downloads_nothing(config: Config, fake_python: Path, tmp_path: Path) -> None:
+    config.model.path = "org/model"
+    config.model.generation.context.tokenizer_path = str(tmp_path)  # a local folder wins over model.path
+    driver = DemoDriver(config)
+    driver.python = fake_python
+
+    driver.prefetch_tokenizer()
+
+    assert not fake_python.with_suffix(".args").exists()
+
+
+def test_a_tokenizer_that_does_not_load_fails_before_the_step(config: Config, fake_python: Path) -> None:
+    config.model.path = "org/missing"
+    fake_python.with_suffix(".code").write_text("1")
+    driver = DemoDriver(config)
+    driver.python = fake_python
+
+    with pytest.raises(RuntimeError, match="could not download tokenizer 'org/missing'"):
+        driver.prefetch_tokenizer()

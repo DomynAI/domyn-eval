@@ -253,6 +253,7 @@ def _run_local(
         if config.general.auto_setup:
             driver.setup()
             if prefix:
+                driver.prefetch_tokenizer()
                 driver.prefetch()
         code = driver.run(log, prefix) if prefix else driver.run(log)
     except Exception:

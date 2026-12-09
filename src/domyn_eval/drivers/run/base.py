@@ -23,6 +23,16 @@ logger = logging.getLogger(__name__)
 _TAIL_LINES = 10  # of a failed command's output, logged with its error
 
 
+# argv[1]: the tokenizer's hub id
+_LOAD_TOKENIZER = """import sys
+try:
+    from transformers import AutoTokenizer
+except ImportError:
+    sys.exit()
+AutoTokenizer.from_pretrained(sys.argv[1])
+"""
+
+
 class BaseRunDriver(ABC):
     """Sets up and runs one evaluation suite against a model endpoint.
 
@@ -95,6 +105,22 @@ class BaseRunDriver(ABC):
     @abstractmethod
     def setup(self) -> None:
         """Prepare everything the suite needs before it can run, e.g. install its environment."""
+
+    def prefetch_tokenizer(self) -> None:
+        """Before ``run --on-replica``'s offline step: download the model's tokenizer if it is a hub id.
+
+        The suite's own Python loads it, as the suite will, into the Hugging Face cache all suites share. One without
+        transformers counts no tokens, so it needs none.
+
+        Raises:
+            RuntimeError: If the tokenizer does not load.
+        """
+        path = self.config.model.generation.context.tokenizer_path or self.config.model.path
+        if not path or Path(path).expanduser().exists():  # unset, or a local folder: nothing to download
+            return
+        if self._run_command([str(self.python), "-c", _LOAD_TOKENIZER, path], log="prefetch-tokenizer") != 0:
+            msg = f"could not download tokenizer {path!r}: the offline step would fail to load it"
+            raise RuntimeError(msg)
 
     def prefetch(self) -> None:  # noqa: B027 - optional: most suites have nothing to prefetch
         """Before ``run --on-replica``'s offline step: cache what ``setup`` does not, e.g. datasets; nothing here."""

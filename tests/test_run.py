@@ -58,6 +58,9 @@ def drivers(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> dict[str, dict]:
                 if error := behaviour.get(suite, {}).get("setup_error"):
                     raise RuntimeError(error)
 
+            def prefetch_tokenizer(self) -> None:
+                calls.append(("tokenizer", suite))
+
             def prefetch(self) -> None:
                 calls.append(("prefetch", suite))
 
@@ -442,7 +445,8 @@ def test_on_replica_runs_each_entry_as_a_step_in_the_swarms_replica_job(
     step = f"--jobid=777 --overlap --quit-on-interrupt {offline} --ntasks=1 --cpus-per-task=8 --mem=16G sh -c exit"
     assert srun.read_text().splitlines() == [f"{step} 0", f"{step} 3"]
     # set up and prefetched here, where the network is
-    assert [c[0] for c in calls if c[0] in ("setup", "prefetch", "command")] == ["setup", "prefetch", "command"] * 2
+    ran = [c[0] for c in calls if c[0] in ("setup", "tokenizer", "prefetch", "command")]
+    assert ran == ["setup", "tokenizer", "prefetch", "command"] * 2
     assert calls[-3:] == [("down", "model"), ("down", "judge"), ("down", "user")]
 
 
@@ -451,6 +455,7 @@ def test_only_on_replica_prefetches(config: Config, calls: Calls) -> None:
     assert run(config, [Entry("lm_eval")], RunOptions(check=False)) == 0
 
     assert ("prefetch", "lm_eval") not in calls
+    assert ("tokenizer", "lm_eval") not in calls
 
 
 @pytest.mark.usefixtures("runs", "swarm")

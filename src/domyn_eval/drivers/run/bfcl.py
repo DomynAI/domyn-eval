@@ -107,7 +107,8 @@ class BFCLRunDriver(BaseRunDriver):
         Raises:
             RuntimeError: If the install fails.
         """
-        if self._run_command(["uv", "sync"], log="setup", cwd=self.command_cwd) != 0:
+        # --inexact, as inspect's: never uninstall packages another run sharing the environment added
+        if self._run_command(["uv", "sync", "--inexact"], log="setup", cwd=self.command_cwd) != 0:
             msg = f"uv sync failed in {self.command_cwd}"
             raise RuntimeError(msg)
 

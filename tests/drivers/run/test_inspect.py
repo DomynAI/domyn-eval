@@ -1,7 +1,11 @@
 """Tests for the inspect run driver."""
 
 import copy
+import fcntl
+import json
+import os
 import subprocess
+import threading
 import tomllib
 from pathlib import Path
 
@@ -9,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from domyn_eval.config import Config
-from domyn_eval.drivers.run.inspect import InspectRunDriver
+from domyn_eval.drivers.run.inspect import InspectRunDriver, _current_editables
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +27,7 @@ def runs_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def fresh_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each test is a run of its own: nothing synced or installed yet."""
     monkeypatch.setattr(InspectRunDriver, "_installed", set())
+    monkeypatch.setattr(InspectRunDriver, "_synced", False)
 
 
 def _task_config(config: Config) -> dict:
@@ -201,7 +206,7 @@ def test_setup_installs_then_prefetches_the_task_config_build_command_passes(
     driver = InspectRunDriver(config)
     driver.setup()
     install, prefetch = calls  # no prefetch of every dataset besides the run's tasks
-    assert install == ["uv", "sync"]
+    assert install == ["uv", "sync", "--inexact"]
     args = driver.build_command()
     assert prefetch[prefetch.index("--tasks") + 1] == args[args.index("--task") + 1]
 
@@ -211,7 +216,7 @@ def test_setup_aborts_when_the_install_fails(config: Config, monkeypatch: pytest
     config.suite.inspect.custom_tasks = [{"task": "inspect_evals/gsm8k"}]
     with pytest.raises(RuntimeError, match="uv sync failed"):
         InspectRunDriver(config).setup()
-    assert calls == [["uv", "sync"]]  # no prefetch after a failed install
+    assert calls == [["uv", "sync", "--inexact"]]  # no prefetch after a failed install
 
 
 def test_setup_aborts_when_task_prefetch_fails(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -246,7 +251,7 @@ def test_setup_installs_the_task_packages_editable_without_dependencies(
     driver = InspectRunDriver(config)
     driver.setup()
     sync, install, prefetch = calls
-    assert sync == ["uv", "sync"]
+    assert sync == ["uv", "sync", "--inexact"]
     assert install[:3] == ["uv", "pip", "install"]
     assert install[install.index("--python") + 1] == str(driver.python)
     assert "--no-deps" in install
@@ -293,7 +298,7 @@ def test_later_entries_only_add_to_the_environment(
     driver = InspectRunDriver(config)
     driver.setup()
 
-    assert ["uv", "sync"] not in calls
+    assert ["uv", "sync", "--inexact"] not in calls
     install, prefetch = calls
     # only the package not installed yet
     assert install == [
@@ -308,6 +313,81 @@ def test_later_entries_only_add_to_the_environment(
     ]
     assert "domyn_inspect.prefetch.prefetch_datasets" in prefetch
     assert InspectRunDriver._installed == {str(task_package), str(other_package)}
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "pyproject changed since"])
+def test_a_package_another_run_installed_from_its_folder_is_reinstalled_only_if_changed(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path, changed: bool
+) -> None:
+    # Another domyn-eval process installed it: uv would uninstall it before installing it again, under that run.
+    calls = _stub_commands(monkeypatch)
+    other_package = task_package.parent / "other-tasks"
+    other_package.mkdir()
+    pyproject = task_package / "pyproject.toml"
+    pyproject.write_text("")
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    config.suite.inspect.task_packages = [task_package.name, other_package.name]
+    driver = InspectRunDriver(config)
+    driver.python = task_package.parent / "venv" / "bin" / "python"
+    record = driver.python.parent.parent / "lib" / "python3.12" / "site-packages" / "my_tasks-0.dist-info"
+    record.mkdir(parents=True)
+    url = {"url": task_package.as_uri(), "dir_info": {"editable": True}}
+    (record / "direct_url.json").write_text(json.dumps(url))
+    installed_at = (record / "direct_url.json").stat().st_mtime
+    edited_at = installed_at + 60 if changed else installed_at - 60
+    os.utime(pyproject, (edited_at, edited_at))
+
+    driver.setup()
+
+    sync, install, _ = calls
+    assert sync == ["uv", "sync", "--inexact"]
+    expected = [str(task_package), str(other_package)] if changed else [str(other_package)]
+    assert [install[i + 1] for i, arg in enumerate(install) if arg == "--editable"] == expected
+
+
+def test_only_one_process_at_a_time_checks_and_installs(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path
+) -> None:
+    # Two runs that both found the package missing would otherwise both install it, the second under the first.
+    calls = _stub_commands(monkeypatch)
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    config.suite.inspect.task_packages = [task_package.name]
+    driver = InspectRunDriver(config)
+    driver.python = task_package.parent / "venv" / "bin" / "python"
+    driver.python.parent.mkdir(parents=True)
+    with (task_package.parent / "venv" / ".domyn-eval-install.lock").open("w") as other_run:
+        fcntl.flock(other_run, fcntl.LOCK_EX)
+        setup = threading.Thread(target=driver.setup)
+        setup.start()
+        setup.join(0.5)
+        # waiting for the lock, however far it got meanwhile: no install yet
+        assert ["uv", "pip", "install"] not in [c[:3] for c in calls]
+    setup.join(5)
+
+    assert not setup.is_alive()
+    assert [c[:3] for c in calls[:2]] == [["uv", "sync", "--inexact"], ["uv", "pip", "install"]]
+
+
+def test_later_entries_skip_the_sync_even_with_nothing_to_install(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path
+) -> None:
+    # The first entry installs nothing: no task_packages, then one another run already installed.
+    calls = _stub_commands(monkeypatch)
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    InspectRunDriver(copy.deepcopy(config)).setup()
+    config.suite.inspect.task_packages = [task_package.name]
+    monkeypatch.setattr("domyn_eval.drivers.run.inspect._current_editables", lambda _: {str(task_package)})
+    InspectRunDriver(config).setup()
+
+    assert [c[:3] for c in calls].count(["uv", "sync", "--inexact"]) == 1
+
+
+def test_a_record_removed_while_scanning_is_skipped(tmp_path: Path) -> None:
+    site_packages = tmp_path / "venv" / "lib" / "python3.12" / "site-packages"
+    (site_packages / "gone-0.dist-info").mkdir(parents=True)
+    (site_packages / "gone-0.dist-info" / "direct_url.json").symlink_to(tmp_path / "removed")  # as uv removed it
+
+    assert _current_editables(tmp_path / "venv" / "bin" / "python") == set()
 
 
 _TASK_PACKAGE_FILES = {

@@ -6,6 +6,7 @@ import pytest
 from inspect_ai.log import (
     EvalConfig,
     EvalDataset,
+    EvalError,
     EvalLog,
     EvalMetric,
     EvalResults,
@@ -44,10 +45,13 @@ def _write_log(
     scores: list[EvalScore] | None,
     status: EvalStatus = "success",
     display_name: str | None = None,
+    completed: int = 10,
+    error: str | None = None,
 ) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     log = EvalLog(
         status=status,
+        error=EvalError(message=error, traceback="", traceback_ansi="") if error else None,
         eval=EvalSpec(
             created="2026-01-01T00:00:00+00:00",
             task=f"inspect_evals/{task}",
@@ -56,7 +60,7 @@ def _write_log(
             model="m",
             config=EvalConfig(),
         ),
-        results=EvalResults(total_samples=10, completed_samples=10, scores=scores) if scores else None,
+        results=EvalResults(total_samples=10, completed_samples=completed, scores=scores) if scores else None,
         stats=EvalStats(
             started_at="2026-01-01T00:00:00+00:00",
             completed_at="2026-01-01T00:01:40+00:00",
@@ -172,6 +176,28 @@ def test_report_skips_unfinished_logs(runs_root: Path) -> None:
     df = InspectReportDriver("m").report()
 
     assert set(df["benchmark"]) == {"inspect_evals/gpqa_diamond"}
+
+
+def test_report_says_how_many_samples_failed_in_a_skipped_scored_log(
+    runs_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # fail_on_error exceeded: inspect scores the samples that did not fail, then marks the log 'error'
+    _write_log(_run(runs_root, "run1"), "swe_bench", [_group("", "swe_scorer", mean=0.4)], "error", completed=7)
+
+    df = InspectReportDriver("m").report()
+
+    assert df.empty
+    assert "3 of 10 samples failed" in caplog.text
+    assert "fail_on_error" in caplog.text
+
+
+def test_report_gives_the_error_that_ended_a_skipped_log(runs_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _write_log(_run(runs_root, "run1"), "scicode", None, "error", error="RuntimeError: sandbox died\nTraceback ...")
+
+    InspectReportDriver("m").report()
+
+    assert "(RuntimeError: sandbox died)" in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 def test_report_rejects_a_task_in_two_runs(runs_root: Path) -> None:

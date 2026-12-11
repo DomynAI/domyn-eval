@@ -5,12 +5,26 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from inspect_ai.log import EvalScore, read_eval_log
+from inspect_ai.log import EvalLog, EvalScore, read_eval_log
 from pydantic import BaseModel, ConfigDict
 
 from domyn_eval.drivers.report.base import BaseReportDriver, DuplicateBenchmarkError, ReportRow
 
 logger = logging.getLogger(__name__)
+
+
+def _why(log: EvalLog) -> str:
+    """What the warning on a skipped log adds: the error that ended it, or the samples that failed; may be empty."""
+    if log.error and log.error.message.strip():
+        return f" ({log.error.message.strip().splitlines()[0]})"
+    results = log.results
+    if log.status == "error" and results and results.completed_samples < results.total_samples:
+        failed = results.total_samples - results.completed_samples
+        return (
+            f" ({failed} of {results.total_samples} samples failed, more than the task's fail_on_error allows; "
+            "rerun the task, or raise fail_on_error to score it on the rest)"
+        )
+    return ""
 
 
 class _ParsedScore(BaseModel):
@@ -43,7 +57,9 @@ class InspectReportDriver(BaseReportDriver):
     def parse_run(self, run_dir: Path) -> list[ReportRow]:
         """One row per metric of every successful ``.eval`` log in ``run_dir``.
 
-        Logs that did not finish (``error``, ``cancelled``, ``started``) carry no scores and are skipped.
+        Logs that did not succeed (``error``, ``cancelled``, ``started``) are skipped. An ``error`` log may still hold
+        scores: a task whose failed samples exceed its ``fail_on_error`` is scored on the rest and marked ``error``;
+        those scores leave out the failed samples, so they are not reported, but the warning says how many there are.
 
         Raises:
             DuplicateBenchmarkError: If two successful logs in ``run_dir`` are of the same task.
@@ -53,7 +69,7 @@ class InspectReportDriver(BaseReportDriver):
             log = read_eval_log(str(path), header_only=True)
             benchmark = log.eval.task_display_name or log.eval.task
             if log.status != "success" or not log.results:
-                logger.warning("inspect: %s is '%s' in %s; skipped", benchmark, log.status, path)
+                logger.warning("inspect: %s is '%s' in %s; skipped%s", benchmark, log.status, path, _why(log))
                 continue
             if benchmark in tasks:
                 raise DuplicateBenchmarkError(self.suite, run_dir, {benchmark: [tasks[benchmark].name, path.name]})

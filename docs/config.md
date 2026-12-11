@@ -134,7 +134,7 @@ The domyn-inspect suite. Recipes usually set `task` and `custom_tasks`.
 | `num_threads` | | Concurrent requests (inspect's `max_connections`); overrides `general.num_threads`. |
 | `max_tasks` | | Tasks run in parallel. |
 | `request_timeout` | | Seconds a request may take; overrides `general.request_timeout`. |
-| `fail_on_error` | | Whether a failed sample fails its task; a number is the tolerated share of failed samples. |
+| `fail_on_error` | | Whether a failed sample fails its task; a number is the tolerated share of failed samples. A failed task is left out of the report, even when the rest of its samples were scored. |
 | `retry_attempts` | | Retries of a failed task. |
 | `retry_wait` | | Seconds between task retries. |
 | `tiktoken_model` | | The tiktoken encoding inspect counts tokens with. |

@@ -78,11 +78,10 @@ inspect = { task = "tau3", max_tasks = 20, custom_tasks = [
 #-------------------------------------------------------------------------------
 # Code. The tasks run the model's code in Singularity sandboxes, whose images
 # are cached in $INSPECT_SINGULARITY_SIF_DIR.
-
 [code]
 description = "Code, graded in Singularity: SciCode (with scientific background), BigCodeBench, MBPP, LiveBench coding."
 [code.suites]
-inspect = { task = "code", max_tasks = 2, num_threads = 512, custom_tasks = [
+inspect = { task = "code", max_tasks = 2, num_threads = 512, fail_on_error = 0.1, custom_tasks = [
     { task = "inspect_evals/scicode_singularity", task_args = { provide_scientific_background = true }, display_name = "SciCode (with background)" },
     { task = "inspect_evals/bigcodebench_singularity", task_args = { version = "v0.1.2" }, display_name = "BigCodeBench (Singularity)" },
     { task = "inspect_evals/mbpp_singularity", display_name = "MBPP (Singularity)" },
@@ -93,7 +92,7 @@ inspect = { task = "code", max_tasks = 2, num_threads = 512, custom_tasks = [
 [swe]
 description = "Agentic software engineering: SWE-bench Verified, graded in Singularity."
 [swe.suites]
-inspect = { task = "swe", max_tasks = 1, num_threads = 100, generation = { context = { max_tokens = 32768 } }, custom_tasks = [
+inspect = { task = "swe", max_tasks = 1, num_threads = 100, fail_on_error = 0.1, generation = { context = { max_tokens = 32768 } }, custom_tasks = [
     { task = "inspect_evals/swe_bench_singularity", task_args = { message_limit = 300 }, display_name = "SWE-bench Verified (Singularity)" },
 ] }
 

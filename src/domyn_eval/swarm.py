@@ -16,7 +16,7 @@ import domyn_swarm
 import httpx
 import yaml
 from domyn_swarm import DomynLLMSwarm
-from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
+from domyn_swarm.backends.slurm.driver import SlurmDriver
 from domyn_swarm.core.state.state_manager import SwarmStateManager
 from domyn_swarm.platform.protocols import ServingPhase, ServingStatus
 

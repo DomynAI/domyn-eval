@@ -68,11 +68,13 @@ submitting node.
 
 Any [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness)
 task, set with `[lm_eval] task`, and the tasks of an `[lm_eval] path` folder.
-RULER runs at the context lengths of `max_seq_lengths`.
+RULER runs at the context lengths of `max_seq_lengths`. A `path` folder can download
+its tasks' data at setup, with a `prefetch.py` ([config](config.md#lm_eval)).
 
 | Benchmark | Task | Recipes |
 | --- | --- | --- |
 | RULER, 4k to 128k tokens, without reasoning | `ruler` | ruler |
 
-Its needle-in-a-haystack tasks download Paul Graham's essays when they build
-their samples, so the `ruler` recipe needs internet access where it runs.
+Its tasks download their data when they build their samples: Paul Graham's essays,
+and SQuAD and HotpotQA, which lm-eval does not cache. So the `ruler` recipe needs
+internet access where it runs.

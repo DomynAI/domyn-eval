@@ -13,6 +13,8 @@ from domyn_eval.config import Config, Entry, load_config, load_recipes, register
 from domyn_eval.drivers.report.base import DuplicateBenchmarkError
 from domyn_eval.drivers.stat.base import StatsProfile
 from domyn_eval.log import set_level, setup_logging
+from domyn_eval.prefetch import prefetch as prefetch_entries
+from domyn_eval.prefetch import prefetch_environments
 from domyn_eval.preflight import Preflight, failed, render_checks
 from domyn_eval.report import Leaderboard, ModelReport, ReportProfile, render_duplicates
 from domyn_eval.run import RunOptions
@@ -146,6 +148,40 @@ def run(
     except (ValueError, RuntimeError) as e:
         raise click.ClickException(str(e)) from e
     if code:
+        raise SystemExit(code)
+
+
+@cli.command()
+@click.argument("config_path", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--suite", "suites", multiple=True, help="A suite to prefetch.")
+@click.option("--recipe", help="Prefetch the suites of this recipe.")
+@click.option(
+    "--environments",
+    is_flag=True,
+    help="Only install the environments of every suite that has its own, e.g. in a container image; takes no config.",
+)
+def prefetch(config_path: Path | None, suites: tuple[str, ...], recipe: str | None, environments: bool) -> None:
+    """Set up the selected suites and download what they load, without running them.
+
+    Installs the suites' environments and caches what they load: the datasets, the model's tokenizer if a hub id, and
+    other assets such as NLTK data.
+    """
+    if environments:
+        if config_path or suites or recipe:
+            msg = "--environments installs every suite's environment: it takes no config, --suite or --recipe"
+            raise click.UsageError(msg)
+        if not prefetch_environments():
+            raise SystemExit(1)
+        return
+    if config_path is None:
+        msg = "pass a config, or --environments"
+        raise click.UsageError(msg)
+    config = _load(config_path)
+    entries = _selected_entries(config, suites, recipe)
+    if not entries:
+        msg = "select suites with --suite or --recipe"
+        raise click.UsageError(msg)
+    if code := prefetch_entries(config, entries):
         raise SystemExit(code)
 
 

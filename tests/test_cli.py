@@ -6,7 +6,7 @@ from domyn_eval.cli import cli
 def test_help_lists_commands() -> None:
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
-    assert sorted(cli.commands) == ["check", "report", "run"]
+    assert sorted(cli.commands) == ["check", "prefetch", "report", "run"]
     for command in cli.commands:
         assert command in result.output
 

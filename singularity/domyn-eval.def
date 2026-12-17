@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 Domyn
+# SPDX-License-Identifier: Apache-2.0
+#
+# A Singularity image of domyn-eval meant to run without internet access: domyn-eval and domyn-swarm in /opt/venv,
+# the suites in /opt/domyn-eval/suites with their environments. Build it from the root of a checkout with the suites
+# (`git clone --recurse-submodules`):
+#
+#   singularity build --notest domyn-eval.sif singularity/domyn-eval.def
+#   singularity test --writable-tmpfs domyn-eval.sif    # offline, to check the suites need nothing from the internet
+#
+
+Bootstrap: docker
+From: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim
+
+%arguments
+    # domyn-swarm over the one uv.lock pins (v0.37.0): DomynAI/domyn-swarm#207 until it is released. Empty keeps the
+    # locked one.
+    SWARM_REV=a969cb4567f136c32159b1aa366766c35d892a35
+
+%setup
+    mkdir -p "$SINGULARITY_ROOTFS/uv-cache" "$SINGULARITY_ROOTFS/opt/domyn-eval"
+
+%files
+    # only what the install and the runs need: README.md is the package's readme, configs/ has recipes.toml
+    pyproject.toml /opt/domyn-eval/pyproject.toml
+    uv.lock /opt/domyn-eval/uv.lock
+    README.md /opt/domyn-eval/README.md
+    LICENSE /opt/domyn-eval/LICENSE
+    src /opt/domyn-eval/src
+    configs /opt/domyn-eval/configs
+    suites /opt/domyn-eval/suites
+
+%post
+    set -eu
+    # the suites are copied whole: drop what is local to their checkouts, before their environments are installed
+    for suite in /opt/domyn-eval/suites/*/; do
+        (cd "$suite" && rm -rf .env .venv runs .claude .vscode .pytest_cache .ruff_cache .mypy_cache htmlcov)
+    done
+    find /opt/domyn-eval -name __pycache__ -prune -exec rm -rf {} +
+    apt-get update
+    # git: the git dependencies; build-essential: those built from source (bfcl's tree-sitter)
+    apt-get install -y --no-install-recommends git build-essential
+    rm -rf /var/lib/apt/lists/*
+
+    export UV_CACHE_DIR=/uv-cache UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never
+
+    cd /opt/domyn-eval
+    UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --extra inspect-ai --extra lm-eval
+    if [ -n "{{ SWARM_REV }}" ]; then
+        uv pip install --python /opt/venv/bin/python --no-deps \
+            "domyn-swarm @ git+https://github.com/DomynAI/domyn-swarm@{{ SWARM_REV }}"
+    fi
+
+    # what `domyn-eval run` installs in each suite's checkout
+    /opt/venv/bin/domyn-eval prefetch --environments
+
+    # the cache stays out of the image, unless bound
+    mountpoint -q /uv-cache || rm -rf /uv-cache
+
+%environment
+    export PATH=/opt/venv/bin:$PATH
+    export PYTHONNOUSERSITE=1
+    export SUITES_BASE_DIR=/opt/domyn-eval
+    # no internet: `uv sync` in the suites only checks what is installed, taking uv.lock as it is
+    export UV_OFFLINE=1
+    export UV_FROZEN=1
+    # With UV_NO_INSTALL_PROJECT=1 we don't reinstall a suite's own package (bfcl) on `uv sync`.
+    export UV_NO_INSTALL_PROJECT=1
+    export UV_PYTHON_DOWNLOADS=never
+    # the default, in the home folder, may be in the read-only image
+    export UV_CACHE_DIR=/tmp/uv-cache
+
+%test
+    set -eu
+    if [ -f /opt/domyn-eval/SOURCE ]; then cat /opt/domyn-eval/SOURCE; fi
+    domyn-eval --help >/dev/null
+    python -c 'import domyn_eval.swarm, domyn_swarm; print("domyn-swarm", domyn_swarm.__version__)'
+    for suite in /opt/domyn-eval/suites/*/; do
+        echo "== uv sync --inexact in $suite"
+        (cd "$suite" && uv sync --inexact)
+    done
+    echo "offline check passed"

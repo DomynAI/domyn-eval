@@ -158,6 +158,8 @@ Each `custom_tasks` entry is a table:
 
 `task_packages` runs tasks kept outside domyn-inspect. Each entry is the folder of a small package of task definitions,
 relative to the working directory. It is installed editable into the suite's environment **without its dependencies**.
+With `INSPECT_SKIP_TASK_PACKAGES_INSTALL` set, it must be installed already, e.g. in a container image: the setup does
+not install it, and the task prefetch fails if the environment lacks it.
 
 A package registers its tasks through an `inspect_ai` entry point named after the package, and inspect prefixes the
 tasks it installs with that name:
@@ -251,6 +253,7 @@ lm_eval = { task = "ruler", max_seq_lengths = [65536, 131072], generation = { re
 | `DOMYN_SWARM_HOME` | `~/.domyn_swarm/` | domyn-swarm's home directory, where defaults and logs are stored. |
 | `BRAVE_API_KEY` | | bfcl's web_search categories query Brave with it. |
 | `BFCL_ENCODER_MODEL` | | A local all-MiniLM-L6-v2 for bfcl's memory categories on offline nodes. |
+| `INSPECT_SKIP_TASK_PACKAGES_INSTALL` | unset | Set (to anything but `0` or `false`) when inspect's `task_packages` come installed in its environment, e.g. in a container image: the setup then does not install them, and still syncs the environment and prefetches the tasks. `run --no-setup` skips the whole setup of every suite. |
 | `INSPECT_SINGULARITY_SIF_DIR` | `.cache/singularity_sif` in the domyn-inspect checkout | The Singularity image cache of inspect's code and swe tasks; see [benchmarks.md](benchmarks.md#inspect). |
 | `INSPECT_SINGULARITY_MEMORY_LIMIT_MB` | no cap | The virtual memory cap, in MB, of every command run in inspect's Singularity sandboxes, so one runaway command cannot get the whole job OOM-killed. See [domyn-inspect's sandbox README](../suites/domyn-inspect/domyn_inspect/sandboxes/README.md#memory). |
 | `SINGULARITY_TMPDIR` | | Where `singularity pull` builds its temporary images. |

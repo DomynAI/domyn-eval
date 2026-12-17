@@ -345,6 +345,25 @@ def test_a_package_another_run_installed_from_its_folder_is_reinstalled_only_if_
     assert [install[i + 1] for i, arg in enumerate(install) if arg == "--editable"] == expected
 
 
+@pytest.mark.parametrize(
+    ("skip_install", "installs"), [("1", False), ("true", False), ("", True), ("0", True), ("false", True)]
+)
+def test_task_packages_are_installed_unless_skip_task_packages_install_is_set(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path, skip_install: str, installs: bool
+) -> None:
+    # set e.g. in a container image with the task packages installed: the sync and the prefetch still run
+    monkeypatch.setenv("INSPECT_SKIP_TASK_PACKAGES_INSTALL", skip_install)
+    calls = _stub_commands(monkeypatch)
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    config.suite.inspect.task_packages = [task_package.name]
+
+    InspectRunDriver(config).setup()
+
+    assert calls[0] == ["uv", "sync", "--inexact"]
+    assert "domyn_inspect.prefetch.prefetch_datasets" in calls[-1]
+    assert any(call[:3] == ["uv", "pip", "install"] for call in calls) == installs
+
+
 def test_only_one_process_at_a_time_checks_and_installs(
     config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path
 ) -> None:

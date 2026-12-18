@@ -198,7 +198,7 @@ extra).
 | Key | Default | Description |
 | --- | --- | --- |
 | `task` | | The lm-eval task or group. |
-| `path` | | A folder of extra task configs (lm-eval's `include_path`), relative to `SUITES_BASE_DIR`. |
+| `path` | | A folder of extra task configs (lm-eval's `include_path`), relative to `SUITES_BASE_DIR`; its `prefetch.py`, if any, runs at setup (below). |
 | `batch_size` | | Requests per batch, or `"auto"`. |
 | `num_threads` | | Concurrent requests (lm-eval's `num_concurrent`); overrides `general.num_threads`. |
 | `chat_completions` | `false` | Use the chat endpoint, which applies the chat template but returns no logprobs. |
@@ -206,6 +206,21 @@ extra).
 | `max_seq_lengths` | `[]` | The context lengths of the RULER tasks. |
 | `override_generation_kwargs` | `true` | Our generation parameters win over a task's own. |
 | `allow_unsafe_code` | `false` | Let tasks run model-generated code on the host (humaneval, mbpp, ...). |
+
+Tasks of a `path` folder that need data from the internet can come with a
+`prefetch.py` in that folder, which downloads it. Setup runs the script in
+domyn-eval's Python, with `HF_HUB_OFFLINE` and `HF_DATASETS_OFFLINE` off, on the
+machine `run` is called from, so that `--sbatch` jobs and `--on-replica` steps can
+load the tasks offline. If it fails, the entry does not run. Its output is in the
+run's `logs/lm_eval/prefetch.log`.
+
+Skipping what is already cached is the script's job: setup runs it on every run,
+once per recipe entry, on what may be a login node. It should download only what is
+missing, so that it also passes offline once everything is cached. Hugging Face's
+`snapshot_download` and `load_dataset` reuse their cache already; a file fetched
+some other way needs its own check.
+
+Without a `prefetch.py`, only `--on-replica` prefetches, by loading the task once.
 
 ## Recipes
 

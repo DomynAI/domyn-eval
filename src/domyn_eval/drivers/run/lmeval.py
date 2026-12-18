@@ -32,6 +32,9 @@ from domyn_eval.paths import suite_dir
 
 logger = logging.getLogger(__name__)
 
+# In the folder of ``[lm_eval] path``: a script downloading what its tasks need to load offline; see ``setup``.
+PREFETCH_SCRIPT = "prefetch.py"
+
 
 class _SwarmSessionRouting:
     """Sends each request with a session ID of its own, in ``X-Session-ID`` and ``session_params.session_id``.
@@ -157,15 +160,44 @@ class LMEvalRunDriver(BaseRunDriver):
         task_dir.mkdir(parents=True, exist_ok=True)
         self.output_dir = str(task_dir)
 
+    @property
+    def _prefetch_script(self) -> Path | None:
+        """The ``prefetch.py`` of the ``[lm_eval] path`` folder, if it has one."""
+        script = suite_dir(self.path) / PREFETCH_SCRIPT if self.path else None
+        return script if script and script.is_file() else None
+
     def setup(self) -> None:
-        """Nothing to prepare: lm_eval runs from domyn-eval's own environment."""
+        """Run the ``prefetch.py`` of the ``[lm_eval] path`` folder, if any; lm_eval itself needs no setup.
+
+        The script downloads what the folder's tasks need to load offline, here where the network is. It runs on every
+        run, so skipping what is cached is up to the script. The Hugging Face offline flags are off for it: a user may
+        have them on for the runs.
+
+        Raises:
+            RuntimeError: If the script fails, to abort before submitting.
+        """
+        script = self._prefetch_script
+        if script is None:
+            return
+        online = {"HF_HUB_OFFLINE": "0", "HF_DATASETS_OFFLINE": "0"}
+        if self._run_command([str(self.python), str(script)], log="prefetch", env=online) != 0:
+            msg = (
+                f"lm_eval: {script} failed: the tasks could not load offline; fix it, or set "
+                "`general.auto_setup = false` in the config to run anyway"
+            )
+            raise RuntimeError(msg)
 
     def prefetch(self) -> None:
         """Load the task once here, which caches its datasets for the offline ``--on-replica`` step.
 
+        Not if the task's folder has a ``prefetch.py``: ``setup`` ran it, and loading a task can take hours (RULER
+        builds its samples).
+
         Raises:
             RuntimeError: If the task does not load.
         """
+        if self._prefetch_script:
+            return
         if self._run_command([*self.build_command(), "--prefetch"], log="prefetch") != 0:
             msg = f"lm_eval: could not load {self.config.suite.lm_eval.task} to cache its datasets"
             raise RuntimeError(msg)

@@ -365,3 +365,64 @@ def test_prefetch_aborts_when_the_task_does_not_load(
         LMEvalRunDriver(config).prefetch()
 
     assert commands[0][-1] == "--prefetch"
+
+
+@pytest.fixture
+def task_folder(config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The ``[lm_eval] path`` folder of ``config``, empty."""
+    monkeypatch.setenv("RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setenv("SUITES_BASE_DIR", str(tmp_path))
+    config.model.url = "http://localhost:8000/v1"
+    config.suite.lm_eval.task = "task"
+    config.suite.lm_eval.path = "tasks"
+    folder = tmp_path / "tasks"
+    folder.mkdir()
+    return folder
+
+
+def test_setup_runs_the_task_folders_prefetch_script_online(
+    config: Config, task_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("HF_DATASETS_OFFLINE", "1")
+    (task_folder / "helper.py").write_text("FLAGS = ['HF_HUB_OFFLINE', 'HF_DATASETS_OFFLINE']")
+    (task_folder / "prefetch.py").write_text(
+        "import os, pathlib, helper\n"
+        "pathlib.Path(__file__).with_name('flags').write_text(' '.join(os.environ[f] for f in helper.FLAGS))"
+    )
+
+    LMEvalRunDriver(config).setup()
+
+    assert (task_folder / "flags").read_text() == "0 0"
+
+
+def test_setup_aborts_when_the_prefetch_script_fails(config: Config, task_folder: Path) -> None:
+    (task_folder / "prefetch.py").write_text("raise SystemExit(3)")
+
+    with pytest.raises(RuntimeError, match=r"prefetch\.py failed"):
+        LMEvalRunDriver(config).setup()
+
+
+@pytest.mark.parametrize("path", [None, "tasks"], ids=["no_folder", "folder_without_script"])
+@pytest.mark.usefixtures("task_folder")
+def test_setup_runs_nothing_without_a_prefetch_script(
+    config: Config, path: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config.suite.lm_eval.path = path
+    monkeypatch.setattr(LMEvalRunDriver, "_run_command", lambda *_, **__: pytest.fail("setup ran a command"))
+
+    LMEvalRunDriver(config).setup()
+
+
+@pytest.mark.parametrize("has_script", [True, False])
+def test_prefetch_loads_the_task_only_without_a_prefetch_script(
+    config: Config, task_folder: Path, has_script: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if has_script:
+        (task_folder / "prefetch.py").touch()
+    commands = []
+    monkeypatch.setattr(LMEvalRunDriver, "_run_command", lambda _, args, **__: commands.append(args) or 0)
+
+    LMEvalRunDriver(config).prefetch()
+
+    assert [c[-1] for c in commands] == ([] if has_script else ["--prefetch"])

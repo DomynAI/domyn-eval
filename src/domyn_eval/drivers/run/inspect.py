@@ -5,6 +5,7 @@ import dataclasses
 import fcntl
 import json
 import logging
+import os
 from pathlib import Path
 from typing import ClassVar, Literal
 from urllib.parse import urlparse
@@ -108,6 +109,14 @@ class InspectRunDriver(BaseRunDriver):
         return self.config.suite.inspect.task or "inline"
 
     @property
+    def _skip_task_packages_install(self) -> bool:
+        """Whether ``INSPECT_SKIP_TASK_PACKAGES_INSTALL`` is set, and not to 0 or false.
+
+        The setup then installs no ``task_packages``: e.g. a container image has them installed already.
+        """
+        return os.getenv("INSPECT_SKIP_TASK_PACKAGES_INSTALL", "").strip().lower() not in ("", "0", "false")
+
+    @property
     def roles(self) -> frozenset[str]:
         """The model roles the tasks name in ``roles``."""
         return frozenset(role for task in self.tasks for role in task.roles)
@@ -125,6 +134,9 @@ class InspectRunDriver(BaseRunDriver):
 
         The prefetch also checks that the tasks load offline.
 
+        With ``INSPECT_SKIP_TASK_PACKAGES_INSTALL`` set, the task packages are not installed: the environment must have
+        them already, or the prefetch fails.
+
         Raises:
             ValueError: If ``[inspect]`` has no ``custom_tasks``, or a task package is not a folder.
             RuntimeError: If an install or the prefetch fails.
@@ -140,7 +152,7 @@ class InspectRunDriver(BaseRunDriver):
                 msg = f"uv sync failed in {self.command_cwd}"
                 raise RuntimeError(msg)
             InspectRunDriver._synced = True
-        if folders:
+        if folders and not self._skip_task_packages_install:
             self._install_task_packages(folders)
         self._prefetch_tasks(self._write_inline_task_config())
 
@@ -214,6 +226,11 @@ class InspectRunDriver(BaseRunDriver):
                 f"task prefetch failed for {task_config_path}: the job could not load these tasks offline; fix the "
                 "cache, or set `general.auto_setup = false` in the config to submit anyway"
             )
+            if self._skip_task_packages_install and self.config.suite.inspect.task_packages:
+                msg += (
+                    f". INSPECT_SKIP_TASK_PACKAGES_INSTALL is set: check too that the environment of {self.python} "
+                    "has the task_packages installed, or unset it to let domyn-eval install them"
+                )
             raise RuntimeError(msg)
 
     def _write_inline_task_config(self) -> Path:

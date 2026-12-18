@@ -75,6 +75,7 @@ its tasks' data at setup, with a `prefetch.py` ([config](config.md#lm_eval)).
 | --- | --- | --- |
 | RULER, 4k to 128k tokens, without reasoning | `ruler` | ruler |
 
-Its tasks download their data when they build their samples: Paul Graham's essays,
-and SQuAD and HotpotQA, which lm-eval does not cache. So the `ruler` recipe needs
-internet access where it runs.
+Its tasks download their data every time they build their samples: Paul Graham's
+essays, SQuAD and HotpotQA. lm-eval keeps none of them between runs, so there is
+nothing a `prefetch.py` could download ahead: the `ruler` recipe needs internet
+access where it runs.

@@ -169,8 +169,9 @@ class LMEvalRunDriver(BaseRunDriver):
     def setup(self) -> None:
         """Run the ``prefetch.py`` of the ``[lm_eval] path`` folder, if any; lm_eval itself needs no setup.
 
-        The script downloads what the folder's tasks need to load offline, here where the network is. The Hugging Face
-        offline flags are off for it: a user may have them on for the runs.
+        The script downloads what the folder's tasks need to load offline, here where the network is. It runs on every
+        run, so skipping what is cached is up to the script. The Hugging Face offline flags are off for it: a user may
+        have them on for the runs.
 
         Raises:
             RuntimeError: If the script fails, to abort before submitting.

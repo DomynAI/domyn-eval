@@ -34,7 +34,8 @@ From: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim
     set -eu
     # the suites are copied whole: drop what is local to their checkouts, before their environments are installed
     for suite in /opt/domyn-eval/suites/*/; do
-        (cd "$suite" && rm -rf .env .venv runs .claude .vscode .pytest_cache .ruff_cache .mypy_cache htmlcov)
+        (cd "$suite" && rm -rf .env .venv runs .claude .vscode .pytest_cache .ruff_cache .mypy_cache htmlcov \
+            .cache .file_locks results result score tmp tmp_*)
     done
     find /opt/domyn-eval -name __pycache__ -prune -exec rm -rf {} +
     apt-get update

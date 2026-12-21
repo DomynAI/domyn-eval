@@ -364,6 +364,24 @@ def test_task_packages_are_installed_unless_skip_task_packages_install_is_set(
     assert any(call[:3] == ["uv", "pip", "install"] for call in calls) == installs
 
 
+@pytest.mark.parametrize(("skip_install", "raises"), [("1", False), ("", True)])
+def test_a_missing_task_package_folder_raises_only_when_installing(
+    config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path, skip_install: str, raises: bool
+) -> None:
+    # a container image may have the packages installed without their sources
+    monkeypatch.setenv("INSPECT_SKIP_TASK_PACKAGES_INSTALL", skip_install)
+    calls = _stub_commands(monkeypatch)
+    config.suite.inspect.custom_tasks = [{"task": "my_tasks/a"}]
+    config.suite.inspect.task_packages = [str(task_package.parent / "missing")]
+
+    if raises:
+        with pytest.raises(ValueError, match="no such folder"):
+            InspectRunDriver(config).setup()
+    else:
+        InspectRunDriver(config).setup()
+        assert "domyn_inspect.prefetch.prefetch_datasets" in calls[-1]
+
+
 def test_only_one_process_at_a_time_checks_and_installs(
     config: Config, monkeypatch: pytest.MonkeyPatch, task_package: Path
 ) -> None:

@@ -135,13 +135,19 @@ class InspectRunDriver(BaseRunDriver):
         The prefetch also checks that the tasks load offline.
 
         With ``INSPECT_SKIP_TASK_PACKAGES_INSTALL`` set, the task packages are not installed: the environment must have
-        them already, or the prefetch fails.
+        them already, or the prefetch fails, and their folders need not exist.
 
         Raises:
-            ValueError: If ``[inspect]`` has no ``custom_tasks``, or a task package is not a folder.
+            ValueError: If ``[inspect]`` has no ``custom_tasks``, or a task package to install is not a folder.
             RuntimeError: If an install or the prefetch fails.
         """
-        folders = [Path(p).expanduser().resolve() for p in self.config.suite.inspect.task_packages]
+        # skipping the install, the folders need not exist here: e.g. a container image has the packages installed
+        # but not their sources
+        if self._skip_task_packages_install:
+            folders: list[Path] = []
+        else:
+            folders = [Path(p).expanduser().resolve() for p in self.config.suite.inspect.task_packages]
+
         if missing := [str(f) for f in folders if not f.is_dir()]:
             msg = f"task_packages: no such folder {missing}"
             raise ValueError(msg)
@@ -152,7 +158,7 @@ class InspectRunDriver(BaseRunDriver):
                 msg = f"uv sync failed in {self.command_cwd}"
                 raise RuntimeError(msg)
             InspectRunDriver._synced = True
-        if folders and not self._skip_task_packages_install:
+        if folders:
             self._install_task_packages(folders)
         self._prefetch_tasks(self._write_inline_task_config())
 

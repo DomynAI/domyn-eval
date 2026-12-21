@@ -53,6 +53,10 @@ unless you run from a clone of this repository, that file is not there. Point it
 recipes_file = "/opt/domyn-eval/configs/recipes.toml"
 ```
 
+`--sbatch` and `--on-replica` do not work from the image yet; they will be available soon. Both start the suite's
+command on a compute node by its path in the image, but the job or the `srun` step runs outside the image, where that
+path does not exist.
+
 In the image, run `uv sync --inexact` only, as domyn-eval does: a plain `uv sync` uninstalls a suite's own package
 (bfcl), which the image keeps as built.
 

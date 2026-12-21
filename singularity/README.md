@@ -41,8 +41,13 @@ The datasets are not in the image. Fill the caches with `domyn-eval prefetch` wh
 [README](../README.md)), copy them over, and run with `HF_HUB_OFFLINE=1` and `HF_DATASETS_OFFLINE=1`:
 
 ```sh
-singularity exec --writable-tmpfs domyn-eval.sif domyn-eval run config.toml --recipe math
+singularity exec --writable-tmpfs domyn-eval.sif domyn-eval run config.toml --recipe math --no-setup
 ```
+
+`--no-setup` skips the suites' setup: in the image the environments are installed and the caches were filled outside,
+while the setup's prefetch turns the Hugging Face offline flags off and retries the hub before each cached file, which
+can take tens of seconds per entry without internet. A dataset missing from the caches then fails when its task runs,
+not during setup.
 
 `--recipe` reads `general.recipes_file`, which defaults to `configs/recipes.toml` relative to the working directory:
 unless you run from a clone of this repository, that file is not there. Point it at the recipes in the image, in

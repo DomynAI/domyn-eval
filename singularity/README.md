@@ -44,6 +44,15 @@ The datasets are not in the image. Fill the caches with `domyn-eval prefetch` wh
 singularity exec --writable-tmpfs domyn-eval.sif domyn-eval run config.toml --recipe math
 ```
 
+`--recipe` reads `general.recipes_file`, which defaults to `configs/recipes.toml` relative to the working directory:
+unless you run from a clone of this repository, that file is not there. Point it at the recipes in the image, in
+`config.toml`:
+
+```toml
+[general]
+recipes_file = "/opt/domyn-eval/configs/recipes.toml"
+```
+
 In the image, run `uv sync --inexact` only, as domyn-eval does: a plain `uv sync` uninstalls a suite's own package
 (bfcl), which the image keeps as built.
 

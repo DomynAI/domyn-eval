@@ -66,6 +66,11 @@ domyn-eval run configs/domyn/domyn-edge.toml --recipe math
 domyn-eval report domyn-edge
 ```
 
+For a machine without internet, `domyn-eval prefetch configs/domyn/domyn-edge.toml --recipe math` sets up the suites
+and downloads what they load (datasets, NLTK data, a hub tokenizer) into their caches, without running them.
+`domyn-eval prefetch --environments` installs only the suites' environments, without a config, e.g. in a container
+image.
+
 Requests go to `model.url`, authenticated with `API_KEY` when it is set.
 
 - **`--swarm`**: when `model.url` is unset or down, reuse a running

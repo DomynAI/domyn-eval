@@ -73,7 +73,6 @@ From: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim
 
 %test
     set -eu
-    if [ -f /opt/domyn-eval/SOURCE ]; then cat /opt/domyn-eval/SOURCE; fi
     domyn-eval --help >/dev/null
     python -c 'import domyn_eval.swarm, domyn_swarm; print("domyn-swarm", domyn_swarm.__version__)'
     for suite in /opt/domyn-eval/suites/*/; do

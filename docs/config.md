@@ -90,7 +90,7 @@ The context window and how it is budgeted. Only `max_tokens` applies to
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `max_tokens` | `0`, and `4096` for `[judge]` and `[user]` | The cap on each generation; `0` uses what the context window leaves, which lets a looping judge write its whole window into the conversation. |
+| `max_tokens` | `0`, and `8192` for `[judge]` and `[user]` | The cap on each generation; `0` uses what the context window leaves, which lets a looping judge write its whole window into the conversation. |
 | `max_model_len` | `0` | The context window; `0` reads it from the endpoint. |
 | `tokenizer_path` | `model.path` | The tokenizer prompt tokens are counted with; a run that counts them (a `max_tokens` cap, LongBench v2's cut) fails at startup without one. |
 
@@ -268,6 +268,7 @@ lm_eval = { task = "ruler", max_seq_lengths = [65536, 131072], generation = { re
 | `DOMYN_SWARM_HOME` | `~/.domyn_swarm/` | domyn-swarm's home directory, where defaults and logs are stored. |
 | `BRAVE_API_KEY` | | bfcl's web_search categories query Brave with it. |
 | `BFCL_ENCODER_MODEL` | | A local all-MiniLM-L6-v2 for bfcl's memory categories on offline nodes. |
+| `BFCL_FETCH_MAX_CHARS` | `32000` | The cap, in characters, on a page bfcl's `fetch_url_content` returns; `0` turns it off. |
 | `INSPECT_SKIP_TASK_PACKAGES_INSTALL` | unset | Set (to anything but `0` or `false`) when inspect's `task_packages` come installed in its environment, e.g. in a container image: the setup then does not install them, and still syncs the environment and prefetches the tasks. `run --no-setup` skips the whole setup of every suite. |
 | `INSPECT_SINGULARITY_SIF_DIR` | `.cache/singularity_sif` in the domyn-inspect checkout | The Singularity image cache of inspect's code and swe tasks; see [benchmarks.md](benchmarks.md#inspect). |
 | `INSPECT_SINGULARITY_MEMORY_LIMIT_MB` | no cap | The virtual memory cap, in MB, of every command run in inspect's Singularity sandboxes, so one runaway command cannot get the whole job OOM-killed. See [domyn-inspect's sandbox README](../suites/domyn-inspect/domyn_inspect/sandboxes/README.md#memory). |

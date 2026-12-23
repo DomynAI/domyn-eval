@@ -13,9 +13,8 @@ Bootstrap: docker
 From: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim
 
 %arguments
-    # domyn-swarm over the one uv.lock pins (v0.37.0): DomynAI/domyn-swarm#207 until it is released. Empty keeps the
-    # locked one.
-    SWARM_REV=a969cb4567f136c32159b1aa366766c35d892a35
+    # domyn-swarm fixed commit tag waiting for domyn-swarm v0.28
+    SWARM_REV=3935e82a4e5bc70caa7a002042fce39f94a0a91f
 
 %setup
     mkdir -p "$SINGULARITY_ROOTFS/uv-cache" "$SINGULARITY_ROOTFS/opt/domyn-eval"
@@ -28,20 +27,23 @@ From: ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim
     LICENSE /opt/domyn-eval/LICENSE
     src /opt/domyn-eval/src
     configs /opt/domyn-eval/configs
-    suites /opt/domyn-eval/suites
+    # the list of suites, and the git folder that records the commit of each; the suites are downloaded in %post
+    .gitmodules /opt/domyn-eval/.gitmodules
+    .git /opt/domyn-eval/.git
 
 %post
     set -eu
-    # the suites are copied whole: drop what is local to their checkouts, before their environments are installed
-    for suite in /opt/domyn-eval/suites/*/; do
-        (cd "$suite" && rm -rf .env .venv runs .claude .vscode .pytest_cache .ruff_cache .mypy_cache htmlcov \
-            .cache .file_locks results result score tmp tmp_*)
-    done
     find /opt/domyn-eval -name __pycache__ -prune -exec rm -rf {} +
     apt-get update
-    # git: the git dependencies; build-essential: those built from source (bfcl's tree-sitter)
+    # git: the suites and the git dependencies; build-essential: those built from source (bfcl's tree-sitter)
     apt-get install -y --no-install-recommends git build-essential
     rm -rf /var/lib/apt/lists/*
+
+    # download suites and then remove the .git to save space
+    cd /opt/domyn-eval
+    git submodule update --init --recursive --depth 1
+    rm -rf .git
+    find suites -name .git -exec rm -rf {} +
 
     export UV_CACHE_DIR=/uv-cache UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never
 

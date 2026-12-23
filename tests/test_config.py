@@ -131,11 +131,11 @@ def test_the_run_settings_are_not_a_models(tmp_path, key):
 
 @pytest.mark.parametrize("section", ["judge", "user"])
 def test_a_role_model_is_capped_by_default(tmp_path, section):
-    assert getattr(_load(tmp_path, ""), section).generation.context.max_tokens == 4096
-    assert getattr(config_module.Config(), section).generation.context.max_tokens == 4096
-    assert getattr(_load(tmp_path, f'[{section}]\npath = "m"\n'), section).generation.context.max_tokens == 4096
+    assert getattr(_load(tmp_path, ""), section).generation.context.max_tokens == 8192
+    assert getattr(config_module.Config(), section).generation.context.max_tokens == 8192
+    assert getattr(_load(tmp_path, f'[{section}]\npath = "m"\n'), section).generation.context.max_tokens == 8192
     loaded = _load(tmp_path, f"[{section}.generation.context]\nmax_model_len = 8\n")
-    assert getattr(loaded, section).generation.context.max_tokens == 4096
+    assert getattr(loaded, section).generation.context.max_tokens == 8192
 
 
 def test_the_judges_cap_can_be_lifted(tmp_path):

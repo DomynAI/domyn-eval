@@ -282,13 +282,17 @@ class ModelConfig:
 ROLES = ("user", "grader")
 
 
+# The default cap of [judge] and [user]. At 4096 a thinking tau2 user simulator ran out in 6% of its telecom turns.
+ROLE_MAX_TOKENS = 8192
+
+
 def _capped(section: dict[str, Any]) -> dict[str, Any]:
-    """Return ``[judge]`` or ``[user]`` with ``max_tokens`` 4096 unless it sets one.
+    """Return ``[judge]`` or ``[user]`` with ``max_tokens`` ``ROLE_MAX_TOKENS`` unless it sets one.
 
     A looping judge would otherwise write up to its whole context window into the conversation.
     """
     generation = section.get("generation", {})
-    context = {"max_tokens": 4096, **generation.get("context", {})}
+    context = {"max_tokens": ROLE_MAX_TOKENS, **generation.get("context", {})}
     return {**section, "generation": {**generation, "context": context}}
 
 
@@ -668,7 +672,7 @@ class Config:
     @field_validator("judge", "user", mode="before")
     @classmethod
     def _cap_role_models(cls, section: Any) -> Any:  # noqa: ANN401 - a raw table, or a ModelConfig left as is
-        """Cap ``[judge]`` and ``[user]`` at 4096 tokens unless they set their own ``max_tokens``."""
+        """Cap ``[judge]`` and ``[user]`` at ``ROLE_MAX_TOKENS`` unless they set their own ``max_tokens``."""
         return _capped(section) if isinstance(section, dict) else section
 
     def role_section(self, role: str) -> str | None:
